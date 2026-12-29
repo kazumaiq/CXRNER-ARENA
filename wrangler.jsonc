@@ -12,13 +12,15 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "cxrner-arena-db",
+      "database_name": "cxrner-arena",
+      "database_id": "0bfec06b-5357-4b32-857a-630d0c7fc01c",
       "migrations_dir": "migrations"
     }
   ],
   "r2_buckets": [
     {
-      "binding": "MEDIA"
+      "binding": "MEDIA",
+      "bucket_name": "cxrner-arena-media"
     }
   ],
   "durable_objects": {
@@ -50,7 +52,7 @@
     "APP_ENV": "production",
     "TIMEZONE": "Asia/Bishkek",
     "DEV_IMPERSONATION_ENABLED": "false",
-    "PUBLIC_BASE_URL": "https://cxrner-arena.workers.dev",
+    "PUBLIC_BASE_URL": "https://cxrner-arena.kazumaiq-music.workers.dev",
     "REJECTED_RETENTION_DAYS": "30",
     "MAX_SOURCE_MB": "50",
     "MAX_PREVIEW_SECONDS": "60",

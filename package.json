@@ -11,8 +11,8 @@
     "lint": "eslint .",
     "test": "vitest run",
     "cf-typegen": "wrangler types",
-    "db:migrate:local": "wrangler d1 migrations apply cxrner-arena-db --local",
-    "db:migrate:remote": "wrangler d1 migrations apply cxrner-arena-db --remote",
+    "db:migrate:local": "wrangler d1 migrations apply cxrner-arena --local",
+    "db:migrate:remote": "wrangler d1 migrations apply cxrner-arena --remote",
     "seed:local": "curl -sS -X POST http://localhost:5173/api/dev/seed",
     "generate:assets": "node scripts/generate-seed-assets.mjs"
   },
