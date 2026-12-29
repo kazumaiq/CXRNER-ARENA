@@ -8,9 +8,9 @@ import { bindTelegramBackButton, triggerHaptic } from "../lib/telegram";
 import { BrandMark } from "./BrandMark";
 import { SafeAvatar } from "./SafeAvatar";
 import {
-  IconArena,
+  IconCrown,
   IconBack,
-  IconBattles,
+  IconSwords,
   IconBell,
   IconClose,
   IconPause,
@@ -20,8 +20,8 @@ import {
 } from "./Icons";
 
 const NAV_ITEMS = [
-  { to: "/", label: "Арена", icon: IconArena },
-  { to: "/battles", label: "Баттлы", icon: IconBattles },
+  { to: "/", label: "Арена", icon: IconCrown },
+  { to: "/battles", label: "Баттлы", icon: IconSwords },
   { to: "/community", label: "Сообщество", icon: IconUsers },
   { to: "/profile", label: "Профиль", icon: IconProfile },
 ] as const;
@@ -132,7 +132,7 @@ export function AppShell({
         </div>
 
         <div className="row" style={{ gap: 8, flexShrink: 0 }}>
-          {anyLive && (
+          {anyLive && title && (
             <span className="pill pill--live" title="Активный эфир">
               <span className="live-dot" />
               <span>В эфире{livePresence > 0 ? ` · ${livePresence}` : ""}</span>
@@ -359,6 +359,7 @@ export function AppShell({
               return (
                 <Link
                   key={item.to}
+                  aria-current={active ? "page" : undefined}
                   to={item.to}
                   className={`nav-item ${active ? "nav-item--active" : ""}`}
                   onClick={() => triggerHaptic("selection")}

@@ -1,3 +1,4 @@
+import { BrandMark } from "./BrandMark";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState } from "react";
 
@@ -55,25 +56,10 @@ export function CosmicSplash() {
             transition={{ type: "spring", stiffness: 260, damping: 22 }}
             style={{
               position: "relative",
-              width: 96,
-              height: 96,
-              borderRadius: "50%",
-              padding: 3,
-              background: "conic-gradient(from 0deg, #923DFF, #FFFFFF, #6ADFFF, #923DFF)",
-              boxShadow: "0 0 60px rgba(146, 61, 255, 0.55), 0 0 32px rgba(106, 223, 255, 0.35)",
+              filter: "drop-shadow(0 0 22px #913DFF99)",
             }}
           >
-            <img
-              src="/art/cxrner-emblem.webp"
-              alt="CXRNER ARENA"
-              style={{
-                width: "100%",
-                height: "100%",
-                borderRadius: "50%",
-                objectFit: "cover",
-                display: "block",
-              }}
-            />
+            <BrandMark compact size={132} />
           </motion.div>
 
           <motion.div

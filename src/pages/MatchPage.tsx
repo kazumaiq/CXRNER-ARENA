@@ -24,9 +24,9 @@ import {
   IconShare,
 } from "../components/Icons";
 import { PosterModal } from "../components/PosterModal";
+import { DuelStage } from "../components/ArenaHero";
 import { SafeAvatar } from "../components/SafeAvatar";
 import { MatchSkeleton } from "../components/Skeletons";
-import { SplitVinyl } from "../components/SplitVinyl";
 import { Waveform } from "../components/Waveform";
 import { apiFetch } from "../lib/api";
 import { useApp } from "../lib/appContext";
@@ -246,128 +246,32 @@ export function MatchPage() {
           </div>
         </div>
 
-        {/* EPIC VS ARENA STAGE */}
-        <section
-          className="cosmic-card-chamfer"
-          style={{
-            padding: "18px 14px 16px",
-            background:
-              activeSide === "A"
-                ? "radial-gradient(85% 75% at 18% 18%, rgba(146,61,255,0.34) 0%, rgba(10,7,20,0.86) 66%)"
-                : "radial-gradient(85% 75% at 82% 18%, rgba(106,223,255,0.3) 0%, rgba(10,7,20,0.86) 66%)",
-          }}
-        >
-          {/* Side A vs Side B Avatars */}
-          <div style={{ display: "grid", gridTemplateColumns: "1fr auto 1fr", alignItems: "center", gap: 8 }}>
-            {/* Side A */}
-            <div style={{ textAlign: "center", minWidth: 0 }}>
-              <div
-                className={`rank-frame ${revealA?.equippedFrame && revealA.equippedFrame !== "default" ? `rank-frame--${revealA.equippedFrame}` : ""}`}
-                style={{
-                  width: 72,
-                  height: 72,
-                  margin: "0 auto",
-                  boxShadow: snapshot.winnerSide === "A" ? "0 0 32px rgba(245,206,117,0.75)" : "0 0 24px rgba(146,61,255,0.45)",
-                }}
-              >
-                <SafeAvatar
-                  src={revealA?.coverUrl || revealA?.avatarUrl || null}
-                  alt={revealA ? revealA.artistName : "A"}
-                  size="100%"
-                  fontSize={22}
-                  background="#1A0C30"
-                />
-              </div>
-              <div className="truncate" style={{ fontSize: 13.5, fontWeight: 900, marginTop: 8, color: snapshot.winnerSide === "A" ? "var(--gold)" : "#FFFFFF" }}>
-                {revealA ? revealA.artistName : "Сторона A"}
-              </div>
-              <div className="truncate" style={{ fontSize: 11, color: "var(--text-secondary)" }}>
-                {revealA ? revealA.trackTitle : "Скрытый трек"}
-              </div>
-              {isRevealed && revealA?.userId && (
-                <div className="row" style={{ justifyContent: "center", gap: 4, marginTop: 6 }}>
-                  <Link to={`/u/${revealA.userId}`} className="pill" style={{ height: 22, fontSize: 10 }}>Профиль</Link>
-                  {user && user.id !== revealA.userId && (
-                    <button type="button" className="pill pill--a" style={{ height: 22, fontSize: 10 }} onClick={() => handleFollow(revealA.userId!)}>
-                      {followMap[revealA.userId] ? "Вы подписаны" : "+"}
-                    </button>
-                  )}
-                </div>
-              )}
+        <section className="arena-feature arena-match">
+          <div className="arena-space" aria-hidden="true" />
+          <DuelStage match={snapshot} headline={isRevealed ? "ФИНАЛ" : "ДУЭЛЬ"} onSelect={setSelectedChoice} />
+          {isRevealed && (
+            <div className="arena-profiles">
+              {[revealA, revealB].map((artist, index) => {
+                const id = artist?.userId;
+                return <div key={index} className="row" style={{ justifyContent: "center", gap: 4 }}>
+                  {id && <>
+                    <Link to={`/u/${id}`} className="pill">
+                      <span className={artist.equippedFrame && artist.equippedFrame !== "default" ? "rank-frame rank-frame--" + artist.equippedFrame : ""}>
+                        <SafeAvatar src={artist.avatarUrl} alt={artist.artistName} size={21} />
+                      </span>
+                      Профиль
+                    </Link>
+                    {user && user.id !== id && (
+                      <button type="button" className="pill" aria-label={"Подписка · " + artist.artistName} onClick={() => handleFollow(id)}>
+                        {followMap[id] ? "✓" : "+"}
+                      </button>
+                    )}
+                  </>}
+                </div>;
+              })}
             </div>
-
-            {/* Animated Chrome VS Core */}
-            <motion.div
-              animate={{ scale: audio.playing ? [1, 1.09, 1] : 1 }}
-              transition={{ duration: 1.6, repeat: audio.playing ? Infinity : 0 }}
-              style={{
-                width: 48,
-                height: 48,
-                borderRadius: "50%",
-                display: "grid",
-                placeItems: "center",
-                border: "1px solid rgba(255,255,255,0.42)",
-                background: "radial-gradient(circle, rgba(255,255,255,0.18) 0%, rgba(14,10,26,0.92) 72%)",
-                boxShadow: "0 0 24px rgba(146,61,255,0.35), 0 0 20px rgba(106,223,255,0.28)",
-              }}
-            >
-              <span className="chrome-text" style={{ fontSize: 15, fontWeight: 900, letterSpacing: "0.06em" }}>VS</span>
-            </motion.div>
-
-            {/* Side B */}
-            <div style={{ textAlign: "center", minWidth: 0 }}>
-              <div
-                className={`rank-frame ${revealB?.equippedFrame && revealB.equippedFrame !== "default" ? `rank-frame--${revealB.equippedFrame}` : ""}`}
-                style={{
-                  width: 72,
-                  height: 72,
-                  margin: "0 auto",
-                  boxShadow: snapshot.winnerSide === "B" ? "0 0 32px rgba(245,206,117,0.75)" : "0 0 24px rgba(106,223,255,0.4)",
-                }}
-              >
-                <SafeAvatar
-                  src={revealB?.coverUrl || revealB?.avatarUrl || null}
-                  alt={revealB ? revealB.artistName : "B"}
-                  size="100%"
-                  fontSize={22}
-                  background="#082032"
-                />
-              </div>
-              <div className="truncate" style={{ fontSize: 13.5, fontWeight: 900, marginTop: 8, color: snapshot.winnerSide === "B" ? "var(--gold)" : "#FFFFFF" }}>
-                {revealB ? revealB.artistName : "Сторона B"}
-              </div>
-              <div className="truncate" style={{ fontSize: 11, color: "var(--text-secondary)" }}>
-                {revealB ? revealB.trackTitle : "Скрытый трек"}
-              </div>
-              {isRevealed && revealB?.userId && (
-                <div className="row" style={{ justifyContent: "center", gap: 4, marginTop: 6 }}>
-                  <Link to={`/u/${revealB.userId}`} className="pill" style={{ height: 22, fontSize: 10 }}>Профиль</Link>
-                  {user && user.id !== revealB.userId && (
-                    <button type="button" className="pill pill--b" style={{ height: 22, fontSize: 10 }} onClick={() => handleFollow(revealB.userId!)}>
-                      {followMap[revealB.userId] ? "Вы подписаны" : "+"}
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Centerpiece Vinyl + Visualizer */}
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", marginTop: 14 }}>
-            <SplitVinyl
-              size={188}
-              playing={audio.playing}
-              activeSide={activeSide}
-              revealed={isRevealed}
-              coverA={revealA?.coverUrl || undefined}
-              coverB={revealB?.coverUrl || undefined}
-              winnerSide={snapshot.winnerSide}
-            />
-            <div style={{ width: "100%", marginTop: 8 }}>
-              <AudioVisualizer playing={audio.playing} side={activeSide} />
-            </div>
-          </div>
-
+          )}
+          <AudioVisualizer playing={audio.playing} side={activeSide} height={32} />
           {/* A/B Switcher & Transport */}
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 10 }}>
             {(["A", "B"] as const).map((side) => {
@@ -410,6 +314,55 @@ export function MatchPage() {
               );
             })}
           </div>
+
+          {/* Voting Controls */}
+          {snapshot.status === "voting" && (
+            <section className="arena-voting">
+              {snapshot.userVote ? (
+                <div style={{ textAlign: "center" }}>
+                  <div className="pill pill--ok" style={{ marginBottom: 8 }}>
+                    <IconCheck size={14} /> Голос принят за сторону {snapshot.userVote.side}
+                  </div>
+                  <div style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>
+                    Поделись постером, чтобы поддержать свой выбор!
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="row" style={{ gap: 10 }}>
+                    <button
+                      type="button"
+                      disabled={!canVote || votingBusy}
+                      onClick={() => handleVote("A")}
+                      className="btn-violet"
+                      style={{ flex: 1, minHeight: 50, opacity: selectedChoice === "A" ? 1 : 0.88 }}
+                    >
+                      Выбираю A
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canVote || votingBusy}
+                      onClick={() => handleVote("B")}
+                      className="btn-cyan"
+                      style={{ flex: 1, minHeight: 50, opacity: selectedChoice === "B" ? 1 : 0.88 }}
+                    >
+                      Выбираю B
+                    </button>
+                  </div>
+                  {!canVote && (
+                    <div style={{ fontSize: 12, color: "var(--text-secondary)", textAlign: "center", marginTop: 10 }}>
+                      {missingA > 0 ? `Ещё ${missingA} с стороны A` : `Ещё ${missingB} с стороны B`}
+                    </div>
+                  )}
+                </>
+              )}
+              {voteFeedback && (
+                <div style={{ fontSize: 12, textAlign: "center", marginTop: 8, color: voteFeedback === "Голос принят" ? "var(--ok)" : "var(--danger)" }}>
+                  {voteFeedback}
+                </div>
+              )}
+            </section>
+          )}
 
           {activePreview && (
             <div style={{ marginTop: 12 }}>
@@ -512,55 +465,6 @@ export function MatchPage() {
                 style={{ background: "linear-gradient(90deg, #3FC7EE, #6ADFFF)" }}
               />
             </div>
-          </section>
-        )}
-
-        {/* Voting Controls */}
-        {snapshot.status === "voting" && (
-          <section className="cosmic-card-chamfer" style={{ padding: 16 }}>
-            {snapshot.userVote ? (
-              <div style={{ textAlign: "center" }}>
-                <div className="pill pill--ok" style={{ marginBottom: 8 }}>
-                  <IconCheck size={14} /> Голос принят за сторону {snapshot.userVote.side}
-                </div>
-                <div style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>
-                  Поделись постером, чтобы поддержать свой выбор!
-                </div>
-              </div>
-            ) : (
-              <>
-                <div className="row" style={{ gap: 10 }}>
-                  <button
-                    type="button"
-                    disabled={!canVote || votingBusy}
-                    onClick={() => handleVote("A")}
-                    className="btn-violet"
-                    style={{ flex: 1, minHeight: 50, opacity: selectedChoice === "A" ? 1 : 0.88 }}
-                  >
-                    Выбираю A
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!canVote || votingBusy}
-                    onClick={() => handleVote("B")}
-                    className="btn-cyan"
-                    style={{ flex: 1, minHeight: 50, opacity: selectedChoice === "B" ? 1 : 0.88 }}
-                  >
-                    Выбираю B
-                  </button>
-                </div>
-                {!canVote && (
-                  <div style={{ fontSize: 12, color: "var(--text-secondary)", textAlign: "center", marginTop: 10 }}>
-                    {missingA > 0 ? `Ещё ${missingA} с стороны A` : `Ещё ${missingB} с стороны B`}
-                  </div>
-                )}
-              </>
-            )}
-            {voteFeedback && (
-              <div style={{ fontSize: 12, textAlign: "center", marginTop: 8, color: voteFeedback === "Голос принят" ? "var(--ok)" : "var(--danger)" }}>
-                {voteFeedback}
-              </div>
-            )}
           </section>
         )}
 

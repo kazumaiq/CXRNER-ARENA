@@ -176,7 +176,7 @@ export function AudioEngineProvider({ children }: { children: ReactNode }) {
   }, [playing, track]);
 
   const loadMatch = useCallback((next: LoadedTrack) => {
-    if (trackRef.current?.matchId === next.matchId && trackRef.current?.urlA === next.urlA) return;
+    if (trackRef.current?.matchId === next.matchId && trackRef.current?.urlA === next.urlA && trackRef.current?.urlB === next.urlB) return;
     const a = audioARef.current;
     const b = audioBRef.current;
     if (a && b) {
@@ -191,6 +191,11 @@ export function AudioEngineProvider({ children }: { children: ReactNode }) {
       a.load();
       b.load();
     }
+    // A cover tap can load, select B and play in the same user gesture on iOS.
+    if (fadeTimerRef.current !== null) window.clearInterval(fadeTimerRef.current);
+    trackRef.current = next;
+    activeSideRef.current = "A";
+    playingRef.current = false;
     setTrack(next);
     setActiveSide("A");
     setPlaying(false);
@@ -226,6 +231,7 @@ export function AudioEngineProvider({ children }: { children: ReactNode }) {
     const fromEl = activeSideRef.current === "A" ? audioARef.current : audioBRef.current;
     const toEl = target === "A" ? audioARef.current : audioBRef.current;
     const t = trackRef.current;
+    activeSideRef.current = target;
     setActiveSide(target);
     if (!fromEl || !toEl || !t) return;
 
@@ -240,7 +246,12 @@ export function AudioEngineProvider({ children }: { children: ReactNode }) {
       ensureAnalyser();
       if (toEl.readyState < 2) setLoadingSide(target);
       toEl.volume = 0;
-      void toEl.play().catch(() => {});
+      void toEl.play().catch(() => {
+        if (activeSideRef.current === target && trackRef.current === t) {
+          setLoadingSide(null);
+          setPlaying(false);
+        }
+      });
 
       if (fadeTimerRef.current !== null) window.clearInterval(fadeTimerRef.current);
       const steps = 6;

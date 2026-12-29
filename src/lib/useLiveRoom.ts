@@ -16,7 +16,6 @@ export function useLiveRoom({ eventId, matchId, rehearsal = false, stage = false
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
   const wsRef = useRef<WebSocket | null>(null);
   const retryTimerRef = useRef<number | null>(null);
-  const closedByUserRef = useRef(false);
   const attemptRef = useRef(0);
 
   const fetchSnapshot = useCallback(async () => {
@@ -39,10 +38,10 @@ export function useLiveRoom({ eventId, matchId, rehearsal = false, stage = false
 
   useEffect(() => {
     if (!eventId) return;
-    closedByUserRef.current = false;
+    let disposed = false;
 
     const connect = () => {
-      if (closedByUserRef.current) return;
+      if (disposed) return;
       const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
       const params = new URLSearchParams();
       if (rehearsal) params.set("rehearsal", "1");
@@ -58,6 +57,7 @@ export function useLiveRoom({ eventId, matchId, rehearsal = false, stage = false
       wsRef.current = ws;
 
       ws.onopen = () => {
+        if (disposed) return;
         attemptRef.current = 0;
         setConnectionState("connected");
         // Always refresh snapshot on reconnect to prevent stale state
@@ -65,6 +65,7 @@ export function useLiveRoom({ eventId, matchId, rehearsal = false, stage = false
       };
 
       ws.onmessage = (evt) => {
+        if (disposed) return;
         try {
           const msg = JSON.parse(String(evt.data)) as {
             type: string;
@@ -106,7 +107,7 @@ export function useLiveRoom({ eventId, matchId, rehearsal = false, stage = false
       };
 
       ws.onclose = () => {
-        if (closedByUserRef.current) return;
+        if (disposed) return;
         setConnectionState("reconnecting");
         attemptRef.current += 1;
         const delay = Math.min(8000, 600 * Math.pow(1.6, attemptRef.current));
@@ -128,7 +129,7 @@ export function useLiveRoom({ eventId, matchId, rehearsal = false, stage = false
     }, 25_000);
 
     return () => {
-      closedByUserRef.current = true;
+      disposed = true;
       window.clearInterval(pingId);
       if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current);
       wsRef.current?.close();

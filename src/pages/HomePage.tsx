@@ -1,4 +1,4 @@
-import { motion } from "motion/react";
+import { ArenaHero } from "../components/ArenaHero";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
@@ -16,12 +16,9 @@ import {
   IconFlame,
   IconPlay,
   IconSpark,
-  IconSwords,
   IconTrophy,
-  IconUsers,
 } from "../components/Icons";
 import { MatchmakingModal } from "../components/MatchmakingModal";
-import { SplitVinyl } from "../components/SplitVinyl";
 import { apiFetch } from "../lib/api";
 import { useApp } from "../lib/appContext";
 import { triggerHaptic } from "../lib/telegram";
@@ -72,11 +69,12 @@ const MODE_CARDS: Array<{
 ];
 
 export function HomePage() {
-  const { user, setAmbientMode, triggerCelebration, refreshMe } = useApp();
+  const { user, authLoading, setAmbientMode, triggerCelebration, refreshMe } = useApp();
   const navigate = useNavigate();
 
   const [seasonInfo, setSeasonInfo] = useState<SeasonResp | null>(null);
   const [battles, setBattles] = useState<ActiveBattleItem[]>([]);
+  const [battleState, setBattleState] = useState<"pending" | "ready" | "error">("pending");
   const [quests, setQuests] = useState<QuestDTO[]>([]);
   const [feed, setFeed] = useState<ActivityFeedDTO[]>([]);
   const [king, setKing] = useState<KingResp["throne"]>(null);
@@ -87,16 +85,24 @@ export function HomePage() {
   const [claimingId, setClaimingId] = useState<string | null>(null);
   const [, setTick] = useState(0);
 
+  const refreshBattles = useCallback(async () => {
+    try {
+      const result = await apiFetch<{ battles: ActiveBattleItem[] }>("/api/battles/active?status=live");
+      setBattles(result.battles);
+      setBattleState("ready");
+    } catch {
+      setBattleState("error");
+    }
+  }, []);
+
   const loadData = useCallback(async () => {
-    const [sRes, bRes, qRes, fRes, kRes] = await Promise.allSettled([
+    const [sRes, qRes, fRes, kRes] = await Promise.allSettled([
       apiFetch<SeasonResp>("/api/seasons/current"),
-      apiFetch<{ battles: ActiveBattleItem[] }>("/api/battles/active?status=live"),
       apiFetch<{ quests: QuestDTO[] }>("/api/quests"),
       apiFetch<{ feed: ActivityFeedDTO[] }>("/api/community/feed"),
       apiFetch<KingResp>("/api/king"),
     ]);
     if (sRes.status === "fulfilled") setSeasonInfo(sRes.value);
-    if (bRes.status === "fulfilled") setBattles(bRes.value.battles);
     if (qRes.status === "fulfilled") setQuests(qRes.value.quests);
     if (fRes.status === "fulfilled") setFeed(fRes.value.feed);
     if (kRes.status === "fulfilled") setKing(kRes.value.throne);
@@ -114,6 +120,20 @@ export function HomePage() {
     const timer = window.setInterval(() => setTick((t) => t + 1), 1000);
     return () => window.clearInterval(timer);
   }, [setAmbientMode, loadData]);
+
+  useEffect(() => {
+    if (authLoading) return;
+    const refresh = () => {
+      if (!document.hidden) void refreshBattles();
+    };
+    refresh();
+    const id = window.setInterval(refresh, 30_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [refreshBattles, user?.id, authLoading]);
 
   const openMatchmaker = (mode: GameMode) => {
     triggerHaptic("light");
@@ -142,102 +162,26 @@ export function HomePage() {
     }
   };
 
+  const featured = battles.find((b) => b.status === "voting" || b.status === "listening");
   const myBattles = battles.filter((b) => b.isMine);
   const dailyQuests = quests.filter((q) => q.scope === "daily").slice(0, 3);
 
   return (
     <AppShell>
       <div className="col" style={{ gap: 20, paddingBottom: 16 }}>
-        {/* HERO CENTERPIECE — Matchmaking first */}
-        <motion.section
-          initial={{ y: 14, opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-          transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
-          className="cosmic-card-chamfer"
-          style={{
-            padding: "20px 18px 18px",
-            minHeight: 238,
-            background:
-              "radial-gradient(85% 95% at 88% 44%, rgba(106, 223, 255, 0.24) 0%, rgba(146, 61, 255, 0.22) 38%, rgba(8, 5, 18, 0.85) 78%)",
-          }}
-        >
-          {/* Floating split-vinyl centerpiece bleeding right */}
-          <div
-            aria-hidden="true"
-            style={{
-              position: "absolute",
-              right: -48,
-              top: "50%",
-              transform: "translateY(-50%)",
-              opacity: 0.92,
-              pointerEvents: "none",
-            }}
-          >
-            <SplitVinyl size={206} playing={true} activeSide="A" />
-          </div>
-
-          <div style={{ position: "relative", zIndex: 2, maxWidth: "70%" }}>
-            <div className="row" style={{ gap: 6, marginBottom: 10, flexWrap: "wrap" }}>
-              <span className="pill pill--chrome" style={{ height: 22, fontSize: 10 }}>
-                <span className="live-dot" style={{ background: "var(--ok)", boxShadow: "0 0 8px var(--ok)" }} />
-                24/7 ONLINE
-              </span>
-              {seasonInfo?.season && (
-                <span className="pill pill--gold" style={{ height: 22, fontSize: 10 }}>
-                  S{String(seasonInfo.season.number).padStart(2, "0")} · {seasonInfo.season.title}
-                </span>
-              )}
-            </div>
-
-            <h1
-              className="chrome-text"
-              style={{ margin: 0, fontSize: 28, fontWeight: 900, letterSpacing: "-0.035em", lineHeight: 1.04 }}
-            >
-              ТВОЙ ТРЕК ПРОТИВ ВСЕХ
-            </h1>
-            <p style={{ margin: "8px 0 14px", fontSize: 12.5, color: "var(--text-secondary)", lineHeight: 1.4 }}>
-              Автоматические дуэли, MMR-дивизионы и живые постеры для Telegram.
-            </p>
-
-            <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-              <button
-                type="button"
-                className="cosmic-btn-radar"
-                onClick={() => openMatchmaker("quick_battle")}
-                style={{ padding: "0 18px", minHeight: 46, fontSize: 14 }}
-              >
-                <IconSwords size={17} />
-                Найти соперника
-              </button>
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => openMatchmaker("friend_battle")}
-                style={{ minHeight: 46, padding: "0 14px", fontSize: 13 }}
-              >
-                <IconUsers size={15} />
-                Друг
-              </button>
-            </div>
-          </div>
-
-          {/* Real live pulse counters */}
-          <div className="row" style={{ position: "relative", zIndex: 2, gap: 14, marginTop: 14, fontSize: 11.5, color: "var(--text-secondary)" }}>
-            <span className="tabular">
-              <strong style={{ color: "#FFFFFF" }}>{seasonInfo?.stats.activeBattles ?? battles.length}</strong> активных дуэлей
-            </span>
-            <span className="tabular">
-              <strong style={{ color: "var(--accent-b)" }}>{seasonInfo?.stats.searching ?? 0}</strong> в поиске
-            </span>
-            <span className="tabular">
-              <strong style={{ color: "var(--gold)" }}>{seasonInfo?.stats.players ?? 0}</strong> артистов
-            </span>
-          </div>
-        </motion.section>
+        <ArenaHero
+          key={(featured?.matchId ?? "lobby") + ":" + (user?.id ?? "guest")}
+          featured={featured}
+          state={battleState}
+          retry={refreshBattles}
+          openMatchmaker={openMatchmaker}
+          searching={queueCount > 0}
+          stats={seasonInfo?.stats}
+        />
 
         {/* Queue Radar & My Active Battles */}
         {(queueCount > 0 || myBattles.length > 0) && (
-          <section className="col" style={{ gap: 10 }}>
+          <section id="arena-queue" className="col" style={{ gap: 10 }}>
             <div className="section-head">
               <h2 className="section-title">Твои баттлы</h2>
               <Link to="/battles" className="section-link">
@@ -297,31 +241,12 @@ export function HomePage() {
           </section>
         )}
 
-        {/* Active Community Votings */}
-        <section className="col" style={{ gap: 10 }}>
-          <div className="section-head">
-            <h2 className="section-title">Активные голосования</h2>
-            <Link to="/battles" className="section-link">
-              Смотреть все <IconChevronRight size={14} />
-            </Link>
-          </div>
-          {battles.length === 0 ? (
-            <div className="cosmic-card-chamfer" style={{ padding: "22px 16px", textAlign: "center" }}>
-              <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 6 }}>Арена ждёт следующую пару</div>
-              <p style={{ margin: "0 0 14px", fontSize: 13, color: "var(--text-secondary)" }}>
-                Загрузи свой трек и открой первую дуэль прямо сейчас — или позови друга по персональной ссылке.
-              </p>
-              <button
-                type="button"
-                className="cosmic-btn-radar"
-                onClick={() => openMatchmaker("quick_battle")}
-                style={{ minHeight: 44, fontSize: 13.5 }}
-              >
-                <IconSwords size={16} />
-                Начать баттл
-              </button>
+        {battles.length > 0 && (
+          <section className="col" style={{ gap: 10 }}>
+            <div className="section-head">
+              <h2 className="section-title">Баттлы арены</h2>
+              <Link to="/battles" className="section-link">Все <IconChevronRight size={14} /></Link>
             </div>
-          ) : (
             <div className="col" style={{ gap: 10 }}>
               {battles.slice(0, 4).map((b) => (
                 <Link
@@ -363,8 +288,8 @@ export function HomePage() {
                 </Link>
               ))}
             </div>
-          )}
-        </section>
+          </section>
+        )}
 
         {/* 8 Game Modes Carousel */}
         <section className="col" style={{ gap: 10 }}>
