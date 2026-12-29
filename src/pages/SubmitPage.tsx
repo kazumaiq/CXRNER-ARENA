@@ -137,12 +137,21 @@ export function SubmitPage({ mode = "form" }: { mode?: "form" | "mine" }) {
   if (!user) {
     return (
       <AppShell title="Заявки" showBack>
-        <div className="glass-panel" style={{ borderRadius: 24, padding: 24, textAlign: "center" }}>
-          <h2 style={{ margin: "0 0 8px", fontSize: 20 }}>Войдите, чтобы подать демо</h2>
-          <p style={{ margin: "0 0 16px", color: "var(--text-secondary)", fontSize: 14 }}>
-            Отправка заявок доступна после входа через Telegram или выбора тестовой роли в dev.
-          </p>
-          <Link to="/profile" className="btn-milky">Перейти в профиль</Link>
+        <div
+          className="liquid-glass liquid-glass--chrome"
+          style={{ borderRadius: 28, overflow: "hidden", textAlign: "center" }}
+        >
+          <div style={{ height: 168, position: "relative" }}>
+            <img src="/art/hero-blind.webp" alt="" style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "75% center" }} />
+            <div style={{ position: "absolute", inset: 0, background: "linear-gradient(180deg, rgba(4,3,8,0.18) 0%, rgba(12,9,22,0.98) 100%)" }} />
+          </div>
+          <div style={{ padding: "0 20px 24px", marginTop: -24, position: "relative", zIndex: 2 }}>
+            <h2 className="chrome-text" style={{ margin: "0 0 8px", fontSize: 22, fontWeight: 800 }}>Войдите, чтобы подать демо</h2>
+            <p style={{ margin: "0 0 18px", color: "var(--text-secondary)", fontSize: 13.5, lineHeight: 1.45 }}>
+              Отправка треков в слепой отбор доступна после автоматического входа через Telegram Mini App.
+            </p>
+            <Link to="/profile" className="btn-milky" style={{ width: "100%" }}>Перейти в профиль</Link>
+          </div>
         </div>
       </AppShell>
     );
@@ -151,6 +160,15 @@ export function SubmitPage({ mode = "form" }: { mode?: "form" | "mine" }) {
   return (
     <AppShell title="Заявки артистов" showBack>
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <div className="liquid-glass liquid-glass--a" style={{ borderRadius: 22, padding: "14px 16px", position: "relative", overflow: "hidden" }}>
+          <img src="/art/hero-blind.webp" alt="" aria-hidden="true" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", objectPosition: "86% center", opacity: 0.42, pointerEvents: "none" }} />
+          <div className="hero-slide-scrim" aria-hidden="true" />
+          <div style={{ position: "relative", zIndex: 2, maxWidth: "74%" }}>
+            <div style={{ fontSize: 11, fontWeight: 800, color: "#D4B3FF", letterSpacing: "0.08em", textTransform: "uppercase" }}>Слепой отбор</div>
+            <div style={{ fontSize: 17, fontWeight: 800, marginTop: 2 }}>Отправь свой трек на арену</div>
+          </div>
+        </div>
+
         <div className="row" style={{ gap: 8 }}>
           <button type="button" className={view === "form" ? "btn-violet" : "btn-ghost"} style={{ flex: 1, minHeight: 40 }} onClick={() => setView("form")}>
             Подать демо

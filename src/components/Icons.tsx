@@ -176,3 +176,12 @@ export const IconBroadcast = (p: IconProps) => (
     <path d="M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 19.1a10 10 0 0 1 0-14.2M19.1 4.9a10 10 0 0 1 0 14.2" />
   </Base>
 );
+
+export const IconTrophy = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M8 4h8v5a4 4 0 0 1-8 0V4Z" />
+    <path d="M8 6H5.5A1.5 1.5 0 0 0 4 7.5 3.5 3.5 0 0 0 7.5 11H8" />
+    <path d="M16 6h2.5A1.5 1.5 0 0 1 20 7.5 3.5 3.5 0 0 1 16.5 11H16" />
+    <path d="M12 13v4M9 20h6M10 17h4" />
+  </Base>
+);

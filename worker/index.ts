@@ -1097,7 +1097,13 @@ app.post("/api/judge/golden-save", async (c) => {
 // Retention Modes: King of the Arena, Rankings, Artist Network, DROP, Profile
 // ---------------------------------------------------------------------------
 app.get("/api/king/:eventId", async (c) => {
-  const eventId = c.req.param("eventId");
+  let eventId = c.req.param("eventId");
+  if (eventId === "latest") {
+    const latest = await c.env.DB.prepare(
+      `SELECT id FROM events WHERE mode = 'king_of_arena' ORDER BY updated_at DESC LIMIT 1`
+    ).first<{ id: string }>();
+    eventId = latest?.id || "evt_king_arena";
+  }
   const throne = await c.env.DB.prepare("SELECT * FROM king_throne WHERE event_id = ?").bind(eventId).first<Record<string, unknown>>();
   const history = await c.env.DB.prepare(
     "SELECT * FROM king_history WHERE event_id = ? ORDER BY created_at DESC LIMIT 20"
@@ -1111,6 +1117,7 @@ app.get("/api/king/:eventId", async (c) => {
     .bind(eventId)
     .all();
   return c.json({
+    eventId,
     throne: throne
       ? {
           championName: throne.champion_name,
@@ -1121,11 +1128,81 @@ app.get("/api/king/:eventId", async (c) => {
           defenses: throne.defenses,
           currentMatchId: throne.current_match_id,
           nextDefenseAt: throne.next_defense_at,
+          sinceAt: throne.updated_at,
         }
       : null,
     history: history.results,
     queue: challengers.results,
   });
+});
+
+app.get("/api/results/recent", async (c) => {
+  const rows = await c.env.DB.prepare(
+    `SELECT
+       m.id AS match_id,
+       m.event_id,
+       e.title AS event_title,
+       m.round_label,
+       m.pair_number,
+       m.winner_side,
+       m.score_json,
+       m.published_at,
+       sa.artist_name AS artist_a,
+       sa.cover_key AS cover_a,
+       sb.artist_name AS artist_b,
+       sb.cover_key AS cover_b
+     FROM matches m
+     JOIN events e ON e.id = m.event_id
+     LEFT JOIN submissions sa ON sa.id = m.sub_a_id
+     LEFT JOIN submissions sb ON sb.id = m.sub_b_id
+     WHERE m.status = 'revealed'
+     ORDER BY COALESCE(m.published_at, m.updated_at) DESC
+     LIMIT 8`
+  ).all<{
+    match_id: string;
+    event_id: string;
+    event_title: string;
+    round_label: string;
+    pair_number: number;
+    winner_side: "A" | "B" | "TIE" | null;
+    score_json: string | null;
+    published_at: string | null;
+    artist_a: string | null;
+    cover_a: string | null;
+    artist_b: string | null;
+    cover_b: string | null;
+  }>();
+
+  const results = rows.results.map((r) => {
+    let scoreA: number | null = null;
+    let scoreB: number | null = null;
+    if (r.score_json) {
+      try {
+        const parsed = JSON.parse(r.score_json) as { totalA?: number; totalB?: number };
+        if (typeof parsed.totalA === "number") scoreA = parsed.totalA;
+        if (typeof parsed.totalB === "number") scoreB = parsed.totalB;
+      } catch {
+        // leave null
+      }
+    }
+    return {
+      matchId: r.match_id,
+      eventId: r.event_id,
+      eventTitle: r.event_title,
+      roundLabel: r.round_label,
+      pairNumber: r.pair_number,
+      winnerSide: r.winner_side,
+      scoreA,
+      scoreB,
+      artistA: r.artist_a || "Сторона A",
+      artistB: r.artist_b || "Сторона B",
+      coverA: r.cover_a ? `/media/cover/${String(r.cover_a).replace(/^covers\//, "")}` : null,
+      coverB: r.cover_b ? `/media/cover/${String(r.cover_b).replace(/^covers\//, "")}` : null,
+      publishedAt: r.published_at,
+    };
+  });
+
+  return c.json({ results });
 });
 
 app.get("/api/ranking", async (c) => {

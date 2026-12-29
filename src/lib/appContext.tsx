@@ -3,7 +3,7 @@ import type { AuthUser, EventSummaryDTO } from "../../shared/types";
 import { apiFetch, setStoredToken } from "./api";
 import { initTelegramMiniApp } from "./telegram";
 
-type AmbientMode = "neutral" | "a" | "b" | "reveal";
+type AmbientMode = "neutral" | "a" | "b" | "reveal" | "throne";
 
 interface AppContextValue {
   user: AuthUser | null;

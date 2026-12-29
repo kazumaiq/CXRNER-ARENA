@@ -1,26 +1,39 @@
 :root {
-  /* Core CXRNER ARENA tokens */
-  --bg: #08060E;
-  --bg-deep: #050309;
-  --surface: #171122;
-  --surface-elevated: #201730;
-  --surface-glass: rgba(20, 15, 31, 0.72);
-  --surface-glass-strong: rgba(16, 12, 26, 0.86);
+  /* Core CXRNER ARENA 2.0 obsidian palette */
+  --bg: #040308;
+  --bg-deep: #020105;
+  --bg-stage: #08060E;
+  --surface: #120D1B;
+  --surface-elevated: #1A1328;
+  --surface-glass: rgba(16, 12, 26, 0.62);
+  --surface-glass-strong: rgba(12, 9, 20, 0.84);
+  --surface-glass-light: rgba(248, 247, 252, 0.055);
 
   /* Signature split-vinyl accents */
   --accent-a: #923DFF;
+  --accent-a-bright: #C18AFF;
   --accent-a-soft: rgba(146, 61, 255, 0.22);
-  --accent-a-glow: rgba(146, 61, 255, 0.38);
+  --accent-a-glow: rgba(146, 61, 255, 0.42);
   --accent-b: #6ADFFF;
-  --accent-b-soft: rgba(106, 223, 255, 0.2);
-  --accent-b-glow: rgba(106, 223, 255, 0.34);
+  --accent-b-bright: #A8EEFF;
+  --accent-b-soft: rgba(106, 223, 255, 0.18);
+  --accent-b-glow: rgba(106, 223, 255, 0.36);
+
+  /* Metallic chrome & tier colors */
+  --chrome-hi: #F8FAFF;
+  --chrome-mid: #C2C8D8;
+  --chrome-lo: #6C7388;
+  --gold: #F5CE75;
+  --gold-soft: rgba(245, 206, 117, 0.18);
+  --silver: #CBD5E8;
+  --bronze: #C7927A;
 
   /* Text & contrast */
   --text-primary: #F8F7FC;
   --text-secondary: #B9B2C9;
-  --text-muted: #8C84A1;
-  --cta-bg: #F4F2FA;
-  --cta-text: #08060E;
+  --text-muted: #8E86A3;
+  --cta-bg: #F6F5FB;
+  --cta-text: #06040B;
 
   /* Status */
   --live: #FF4D7D;
@@ -29,14 +42,15 @@
   --danger: #FF5D73;
   --rehearsal: #FFB020;
 
-  /* Directional glass rim highlight */
-  --rim: rgba(248, 247, 252, 0.14);
-  --rim-strong: rgba(248, 247, 252, 0.28);
+  /* Directional glass rim highlights */
+  --rim: rgba(248, 247, 252, 0.12);
+  --rim-strong: rgba(248, 247, 252, 0.3);
+  --rim-specular: rgba(255, 255, 255, 0.48);
 
   /* Spacing & radii (4/8px rhythm) */
   --pad-x: 16px;
-  --r-banner: 24px;
-  --r-card: 20px;
+  --r-banner: 26px;
+  --r-card: 22px;
   --r-btn: 16px;
   --r-pill: 999px;
   --tap-min: 44px;
@@ -50,8 +64,9 @@
 
   /* Motion */
   --ease-glass: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
   --dur-fast: 140ms;
-  --dur-nav: 250ms;
-  --dur-pair: 420ms;
+  --dur-nav: 260ms;
+  --dur-pair: 440ms;
   --dur-reveal: 1550ms;
 }

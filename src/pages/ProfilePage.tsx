@@ -1,9 +1,14 @@
+import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { AnimatedNumber } from "../components/AnimatedNumber";
 import { AppShell } from "../components/AppShell";
-import { IconBroadcast, IconSpark, IconStar } from "../components/Icons";
+import { IconBroadcast, IconCrown, IconHeart, IconSpark, IconStar, IconTrophy } from "../components/Icons";
+import { SafeAvatar } from "../components/SafeAvatar";
 import { apiFetch } from "../lib/api";
 import { useApp } from "../lib/appContext";
+import { MOTION_EASE, SPRING_PILL } from "../lib/motion";
+import { triggerHaptic } from "../lib/telegram";
 import { formatBishkek } from "../lib/time";
 
 interface ProfileData {
@@ -13,11 +18,24 @@ interface ProfileData {
   voteHistory: Array<{ match_id: string; side: string; round_label: string; status: string; winner_side: string | null; created_at: string }>;
 }
 
+const RANK_TIERS = ["Rookie", "Underground", "Rising", "Pro", "Elite", "Legend"];
+
+const LOCKED_MILESTONES = [
+  { title: "Первый голос", desc: "Оцени первую слепую пару" },
+  { title: "Демо в эфире", desc: "Подай трек на отбор" },
+  { title: "Коллекционер", desc: "Сохрани 3 артиста" },
+];
+
 export function ProfilePage() {
-  const { user, devImpersonation, switchDevRole, reducedMotion, toggleReducedMotion, refreshMe } = useApp();
+  const { user, devImpersonation, switchDevRole, reducedMotion, toggleReducedMotion, refreshMe, setAmbientMode } = useApp();
   const [data, setData] = useState<ProfileData | null>(null);
   const [devRoles, setDevRoles] = useState<Array<{ id: string; displayName: string; role: string }>>([]);
   const [unseenIds, setUnseenIds] = useState<Set<string>>(new Set());
+  const [subTab, setSubTab] = useState<"activity" | "favorites" | "settings">("activity");
+
+  useEffect(() => {
+    setAmbientMode("neutral");
+  }, [setAmbientMode]);
 
   const load = useCallback(async () => {
     if (devImpersonation) {
@@ -31,7 +49,6 @@ export function ProfilePage() {
       const fresh = new Set(p.achievements.filter((a) => a.seen_in_profile === 0).map((a) => a.id));
       if (fresh.size > 0) {
         setUnseenIds(fresh);
-        // Mark seen immediately so metallic sheen plays only once
         void apiFetch("/api/profile/achievements/mark-seen", { method: "POST" }).catch(() => {});
       }
     }
@@ -42,17 +59,21 @@ export function ProfilePage() {
   }, [load]);
 
   const updateSetting = async (patch: Record<string, boolean>) => {
+    triggerHaptic("selection");
     await apiFetch("/api/profile/settings", { method: "POST", body: JSON.stringify(patch) }).catch(() => {});
     await refreshMe();
   };
 
+  const tierIndex = user ? Math.max(0, RANK_TIERS.indexOf(user.rank.current)) : 0;
+  const frameClass = tierIndex >= 5 ? "rank-frame--gold" : tierIndex >= 3 ? "rank-frame--silver" : "";
+
   return (
     <AppShell title="Профиль">
-      <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         {/* Dev-only role switcher (hidden in production) */}
         {devImpersonation && devRoles.length > 0 && (
-          <div className="glass-panel" style={{ borderRadius: 20, padding: 14, borderColor: "rgba(255,176,32,0.45)" }}>
-            <div style={{ fontSize: 11.5, fontWeight: 800, color: "#FFD078", letterSpacing: "0.06em", textTransform: "uppercase", marginBottom: 8 }}>
+          <div className="liquid-glass" style={{ borderRadius: 20, padding: 14, borderColor: "rgba(255,176,32,0.45)" }}>
+            <div style={{ fontSize: 11, fontWeight: 800, color: "#FFD078", letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 8 }}>
               DEV · Переключение тестовых ролей
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
@@ -72,146 +93,413 @@ export function ProfilePage() {
         )}
 
         {!user ? (
-          <div className="glass-panel" style={{ borderRadius: 24, padding: 24, textAlign: "center" }}>
-            <h2 style={{ margin: "0 0 8px", fontSize: 22 }}>Вход через Telegram</h2>
-            <p style={{ margin: 0, color: "var(--text-secondary)", fontSize: 14 }}>
-              Откройте CXRNER ARENA внутри Telegram Mini App для автоматической авторизации.
-            </p>
-          </div>
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="liquid-glass liquid-glass--chrome"
+            style={{ borderRadius: 28, overflow: "hidden", textAlign: "center" }}
+          >
+            <div style={{ height: 128, position: "relative" }}>
+              <img src="/art/profile-banner.webp" alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+              <div style={{ position: "absolute", inset: 0, background: "linear-gradient(180deg, transparent 20%, rgba(12,9,22,0.98) 100%)" }} />
+            </div>
+            <div style={{ padding: "0 20px 24px", marginTop: -28, position: "relative", zIndex: 2 }}>
+              <img
+                src="/art/cxrner-emblem.webp"
+                alt="CXRNER"
+                width={64}
+                height={64}
+                style={{ borderRadius: 18, border: "1.5px solid rgba(255,255,255,0.28)", boxShadow: "0 14px 36px rgba(0,0,0,0.6)" }}
+              />
+              <h2 className="chrome-text" style={{ margin: "12px 0 6px", fontSize: 24, fontWeight: 800 }}>
+                Игровой профиль арены
+              </h2>
+              <p style={{ margin: 0, color: "var(--text-secondary)", fontSize: 13.5, lineHeight: 1.45 }}>
+                Открой CXRNER ARENA внутри Telegram Mini App для автоматического входа, рангов, XP, значков и CX Coins.
+              </p>
+            </div>
+          </motion.div>
         ) : (
           <>
-            {/* Profile Summary & Rank */}
-            <div className="glass-panel glass-panel-a" style={{ borderRadius: 24, padding: 18, display: "flex", flexDirection: "column", gap: 12 }}>
-              <div className="row-between">
-                <div>
-                  <h2 style={{ margin: 0, fontSize: 22, fontWeight: 800 }}>{user.displayName}</h2>
+            {/* Custom Gaming Account Hero Card */}
+            <motion.section
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.4, ease: MOTION_EASE }}
+              className="liquid-glass liquid-glass--a"
+              style={{ borderRadius: 28, overflow: "hidden" }}
+            >
+              {/* Banner */}
+              <div style={{ height: 124, position: "relative" }}>
+                <img
+                  src="/art/profile-banner.webp"
+                  alt=""
+                  aria-hidden="true"
+                  style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                />
+                <div
+                  aria-hidden="true"
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    background: "linear-gradient(180deg, rgba(4,3,8,0.18) 0%, rgba(12,9,22,0.92) 100%)",
+                  }}
+                />
+                <span
+                  className="pill pill--chrome"
+                  style={{ position: "absolute", top: 12, right: 12, height: 24, fontSize: 10.5 }}
+                >
+                  Ур. {tierIndex + 1} · {user.rank.current}
+                </span>
+              </div>
+
+              <div style={{ padding: "0 18px 18px", marginTop: -38, position: "relative", zIndex: 2 }}>
+                <div className="row-between" style={{ alignItems: "flex-end" }}>
+                  <div className={`rank-frame ${frameClass}`} style={{ width: 78, height: 78 }}>
+                    <SafeAvatar src={user.avatarUrl} alt={user.displayName} size="100%" fontSize={28} background="#0B0814" />
+                  </div>
+                  <Link to="/drop" className="pill pill--gold" style={{ height: 30, padding: "0 12px", fontSize: 12 }}>
+                    <AnimatedNumber value={user.coins} suffix=" CX" />
+                  </Link>
+                </div>
+
+                <div style={{ marginTop: 12 }}>
+                  <h1 style={{ margin: 0, fontSize: 24, fontWeight: 800, letterSpacing: "-0.03em" }}>
+                    {user.displayName}
+                  </h1>
                   <div style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: 2 }}>
-                    Роль: {user.role} · {user.rank.current}
+                    {user.username ? `@${user.username} · ` : ""}
+                    {user.role === "host" ? "Ведущий" : user.role === "judge" ? "Жюри" : user.role === "admin" ? "Админ" : user.role === "artist" ? "Артист" : "Слушатель"}
                   </div>
                 </div>
-                <span className="pill pill--b tabular">{user.coins} CX</span>
-              </div>
 
-              <div>
-                <div className="row-between" style={{ fontSize: 12, color: "var(--text-secondary)", marginBottom: 6 }}>
-                  <span className="tabular">{user.xp} XP</span>
-                  <span className="tabular">
-                    {user.rank.next ? `До ${user.rank.next}: ${user.rank.remaining} XP` : "Максимальный ранг"}
-                  </span>
+                {/* Animated XP Bar */}
+                <div style={{ marginTop: 14 }}>
+                  <div className="row-between" style={{ fontSize: 12, color: "var(--text-secondary)", marginBottom: 6 }}>
+                    <AnimatedNumber value={user.xp} suffix=" XP" />
+                    <span className="tabular">
+                      {user.rank.next ? `До ${user.rank.next}: ${user.rank.remaining} XP` : "Макс. ранг Legend"}
+                    </span>
+                  </div>
+                  <div style={{ height: 7, borderRadius: 99, background: "rgba(255,255,255,0.1)", overflow: "hidden" }}>
+                    <motion.span
+                      initial={{ width: 0 }}
+                      animate={{ width: `${Math.max(4, Math.round(user.rank.progress * 100))}%` }}
+                      transition={{ duration: 0.78, ease: MOTION_EASE }}
+                      style={{
+                        display: "block",
+                        height: "100%",
+                        borderRadius: 99,
+                        background: "linear-gradient(90deg, #923DFF, #6ADFFF)",
+                      }}
+                    />
+                  </div>
                 </div>
-                <div style={{ height: 6, borderRadius: 99, background: "rgba(248,247,252,0.12)", overflow: "hidden" }}>
-                  <span
-                    style={{
-                      display: "block",
-                      height: "100%",
-                      width: `${Math.round(user.rank.progress * 100)}%`,
-                      background: "linear-gradient(90deg, #923DFF, #6ADFFF)",
-                    }}
-                  />
-                </div>
-              </div>
 
-              {(user.role === "host" || user.role === "admin") && (
-                <Link to="/host" className="btn-milky">
-                  <IconBroadcast size={16} />
-                  Открыть пульт ведущего
-                </Link>
-              )}
-              {user.role === "judge" && (
-                <Link to="/judge" className="btn-violet">
-                  <IconStar size={16} />
-                  Открыть панель жюри
-                </Link>
-              )}
-            </div>
-
-            {/* Achievements (one-time metallic sheen when unseen) */}
-            {data && data.achievements.length > 0 && (
-              <section className="glass-panel" style={{ borderRadius: 20, padding: 14, display: "flex", flexDirection: "column", gap: 8 }}>
-                <div style={{ fontSize: 14, fontWeight: 800 }}>Значки</div>
-                {data.achievements.map((a) => (
-                  <div
-                    key={a.id}
-                    className={unseenIds.has(a.id) ? "badge-sheen-once" : ""}
-                    style={{
-                      borderRadius: 14,
-                      padding: "10px 12px",
-                      background: "rgba(248,247,252,0.06)",
-                      border: "1px solid rgba(248,247,252,0.16)",
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 10,
-                    }}
-                  >
-                    <IconSpark size={18} style={{ color: "var(--accent-b)" }} />
-                    <div>
-                      <div style={{ fontSize: 13.5, fontWeight: 700 }}>{a.title}</div>
-                      <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>{a.description}</div>
+                {/* 3-stat gaming bar */}
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, marginTop: 14 }}>
+                  <div style={{ borderRadius: 16, padding: "10px 8px", background: "rgba(255,255,255,0.045)", border: "1px solid rgba(255,255,255,0.08)", textAlign: "center" }}>
+                    <div style={{ fontSize: 20, fontWeight: 800 }}>
+                      <AnimatedNumber value={user.wins} />
                     </div>
+                    <div style={{ fontSize: 10.5, color: "var(--text-secondary)", fontWeight: 600 }}>Победы</div>
                   </div>
-                ))}
-              </section>
-            )}
+                  <div style={{ borderRadius: 16, padding: "10px 8px", background: "rgba(255,255,255,0.045)", border: "1px solid rgba(255,255,255,0.08)", textAlign: "center" }}>
+                    <div style={{ fontSize: 20, fontWeight: 800, color: "#D4B3FF" }}>
+                      <AnimatedNumber value={user.xp} />
+                    </div>
+                    <div style={{ fontSize: 10.5, color: "var(--text-secondary)", fontWeight: 600 }}>Опыт XP</div>
+                  </div>
+                  <div style={{ borderRadius: 16, padding: "10px 8px", background: "rgba(255,255,255,0.045)", border: "1px solid rgba(255,255,255,0.08)", textAlign: "center" }}>
+                    <div style={{ fontSize: 20, fontWeight: 800, color: "var(--gold)" }}>
+                      <AnimatedNumber value={user.coins} />
+                    </div>
+                    <div style={{ fontSize: 10.5, color: "var(--text-secondary)", fontWeight: 600 }}>CX Coins</div>
+                  </div>
+                </div>
 
-            {/* Settings */}
-            <section className="glass-panel" style={{ borderRadius: 20, padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
-              <div style={{ fontSize: 14, fontWeight: 800 }}>Настройки</div>
-              <label className="row-between" style={{ fontSize: 13.5 }}>
-                <span>Меньше эффектов</span>
-                <input type="checkbox" checked={reducedMotion} onChange={toggleReducedMotion} />
-              </label>
-              <label className="row-between" style={{ fontSize: 13.5 }}>
-                <span>Уведомления о заявках</span>
-                <input type="checkbox" checked={user.notifySubmission} onChange={(e) => void updateSetting({ notifySubmission: e.target.checked })} />
-              </label>
-              <label className="row-between" style={{ fontSize: 13.5 }}>
-                <span>Начало моей пары</span>
-                <input type="checkbox" checked={user.notifyMatchStart} onChange={(e) => void updateSetting({ notifyMatchStart: e.target.checked })} />
-              </label>
-              <label className="row-between" style={{ fontSize: 13.5 }}>
-                <span>Итоги моих дуэлей</span>
-                <input type="checkbox" checked={user.notifyMatchResult} onChange={(e) => void updateSetting({ notifyMatchResult: e.target.checked })} />
-              </label>
+                {(user.role === "host" || user.role === "admin") && (
+                  <Link to="/host" className="btn-milky" style={{ width: "100%", marginTop: 14 }}>
+                    <IconBroadcast size={16} />
+                    Открыть пульт ведущего
+                  </Link>
+                )}
+                {user.role === "judge" && (
+                  <Link to="/judge" className="btn-violet" style={{ width: "100%", marginTop: 14 }}>
+                    <IconStar size={16} />
+                    Открыть панель жюри
+                  </Link>
+                )}
+              </div>
+            </motion.section>
+
+            {/* Achievements Showcase */}
+            <section className="liquid-glass" style={{ borderRadius: 24, padding: 16 }}>
+              <div className="section-head" style={{ marginBottom: 12 }}>
+                <h2 style={{ margin: 0, fontSize: 16, fontWeight: 800 }}>Достижения</h2>
+                <span className="pill tabular" style={{ height: 22, fontSize: 10.5 }}>
+                  {data?.achievements.length ?? 0}
+                </span>
+              </div>
+              {data && data.achievements.length > 0 ? (
+                <div style={{ display: "grid", gridTemplateColumns: data.achievements.length === 1 ? "1fr" : "1fr 1fr", gap: 8 }}>
+                  {data.achievements.map((a) => (
+                    <div
+                      key={a.id}
+                      className={unseenIds.has(a.id) ? "badge-sheen-once" : ""}
+                      style={{
+                        borderRadius: 16,
+                        padding: 13,
+                        background: "linear-gradient(145deg, rgba(146,61,255,0.16), rgba(106,223,255,0.08))",
+                        border: "1px solid rgba(255,255,255,0.18)",
+                        display: "flex",
+                        flexDirection: data.achievements.length === 1 ? "row" : "column",
+                        alignItems: data.achievements.length === 1 ? "center" : "flex-start",
+                        gap: 10,
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: 36,
+                          height: 36,
+                          borderRadius: 11,
+                          background: "rgba(245,206,117,0.14)",
+                          border: "1px solid rgba(245,206,117,0.4)",
+                          display: "grid",
+                          placeItems: "center",
+                          flexShrink: 0,
+                        }}
+                      >
+                        <IconTrophy size={18} style={{ color: "var(--gold)" }} />
+                      </span>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 13.5, fontWeight: 800 }}>{a.title}</div>
+                        <div style={{ fontSize: 11.5, color: "var(--text-secondary)", lineHeight: 1.32, marginTop: 1 }}>{a.description}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
+                  {LOCKED_MILESTONES.map((m) => (
+                    <div
+                      key={m.title}
+                      style={{
+                        borderRadius: 16,
+                        padding: "12px 8px",
+                        background: "rgba(255,255,255,0.03)",
+                        border: "1px dashed rgba(255,255,255,0.14)",
+                        textAlign: "center",
+                        opacity: 0.72,
+                      }}
+                    >
+                      <IconSpark size={16} style={{ color: "var(--text-muted)", marginBottom: 4 }} />
+                      <div style={{ fontSize: 11.5, fontWeight: 700 }}>{m.title}</div>
+                      <div style={{ fontSize: 10, color: "var(--text-muted)", marginTop: 2 }}>{m.desc}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </section>
 
-            {/* Favorites */}
-            {data && data.favorites.length > 0 && (
-              <section className="glass-panel" style={{ borderRadius: 20, padding: 14 }}>
-                <div style={{ fontSize: 14, fontWeight: 800, marginBottom: 8 }}>Избранные артисты</div>
-                {data.favorites.map((f) => (
-                  <div key={f.id} className="row-between" style={{ fontSize: 13, padding: "4px 0" }}>
-                    <span>{f.artistName}</span>
-                    <span style={{ color: "var(--text-secondary)" }}>{f.genre}</span>
-                  </div>
-                ))}
-              </section>
-            )}
+            {/* Segmented Sub-tabs */}
+            <div
+              role="tablist"
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(3, 1fr)",
+                padding: 4,
+                borderRadius: 999,
+                background: "rgba(18,13,28,0.88)",
+                border: "1px solid rgba(255,255,255,0.09)",
+                gap: 2,
+              }}
+            >
+              {([
+                ["activity", "Активность"],
+                ["favorites", "Избранное"],
+                ["settings", "Настройки"],
+              ] as const).map(([key, label]) => {
+                const active = subTab === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => {
+                      triggerHaptic("selection");
+                      setSubTab(key);
+                    }}
+                    style={{
+                      position: "relative",
+                      minHeight: 36,
+                      borderRadius: 999,
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      color: active ? "#FFFFFF" : "var(--text-secondary)",
+                      zIndex: 1,
+                    }}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="profile-subtab-pill"
+                        transition={SPRING_PILL}
+                        style={{
+                          position: "absolute",
+                          inset: 0,
+                          borderRadius: 999,
+                          background: "rgba(255,255,255,0.14)",
+                          border: "1px solid rgba(255,255,255,0.22)",
+                          zIndex: -1,
+                        }}
+                      />
+                    )}
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
 
-            {/* XP breakdown */}
-            {data && data.xpLedger.length > 0 && (
-              <section className="glass-panel" style={{ borderRadius: 20, padding: 14 }}>
-                <div style={{ fontSize: 14, fontWeight: 800, marginBottom: 8 }}>История XP</div>
-                {data.xpLedger.map((x) => (
-                  <div key={x.id} className="row-between" style={{ fontSize: 12.5, padding: "4px 0" }}>
-                    <span className="truncate">{x.reason}</span>
-                    <span className="tabular" style={{ color: "var(--ok)", fontWeight: 700 }}>+{x.delta} XP</span>
-                  </div>
-                ))}
-              </section>
-            )}
+            <AnimatePresence mode="wait">
+              {subTab === "activity" && (
+                <motion.div
+                  key="activity"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  style={{ display: "flex", flexDirection: "column", gap: 12 }}
+                >
+                  <section className="liquid-glass" style={{ borderRadius: 22, padding: 16 }}>
+                    <h3 style={{ margin: "0 0 10px", fontSize: 14.5, fontWeight: 800 }}>История XP</h3>
+                    {(data?.xpLedger.length ?? 0) === 0 ? (
+                      <div style={{ fontSize: 13, color: "var(--text-secondary)" }}>
+                        Участвуй в баттлах и голосуй — начисления XP появятся здесь.
+                      </div>
+                    ) : (
+                      data!.xpLedger.map((x, i) => (
+                        <div key={x.id}>
+                          {i > 0 && <div className="editorial-divider" />}
+                          <div className="editorial-row" style={{ padding: "8px 4px", justifyContent: "space-between" }}>
+                            <span className="truncate" style={{ fontSize: 13 }}>{x.reason}</span>
+                            <span className="tabular" style={{ color: "var(--ok)", fontWeight: 800, fontSize: 12.5 }}>+{x.delta} XP</span>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </section>
 
-            {/* Vote history */}
-            {data && data.voteHistory.length > 0 && (
-              <section className="glass-panel" style={{ borderRadius: 20, padding: 14 }}>
-                <div style={{ fontSize: 14, fontWeight: 800, marginBottom: 8 }}>Мои голоса</div>
-                {data.voteHistory.map((v, i) => (
-                  <div key={`${v.match_id}-${i}`} className="row-between" style={{ fontSize: 12.5, padding: "4px 0" }}>
-                    <span>{v.round_label} · Выбор {v.side}</span>
-                    <span style={{ color: "var(--text-muted)" }}>{formatBishkek(v.created_at)}</span>
-                  </div>
-                ))}
-              </section>
-            )}
+                  <section className="liquid-glass" style={{ borderRadius: 22, padding: 16 }}>
+                    <h3 style={{ margin: "0 0 10px", fontSize: 14.5, fontWeight: 800 }}>История голосов</h3>
+                    {(data?.voteHistory.length ?? 0) === 0 ? (
+                      <div style={{ fontSize: 13, color: "var(--text-secondary)" }}>
+                        Ты ещё не голосовал в этом сезоне.
+                      </div>
+                    ) : (
+                      data!.voteHistory.map((v, i) => (
+                        <div key={`${v.match_id}-${i}`}>
+                          {i > 0 && <div className="editorial-divider" />}
+                          <Link to={`/match/${v.match_id}`} className="editorial-row" style={{ padding: "8px 4px", justifyContent: "space-between" }}>
+                            <span style={{ fontSize: 13, fontWeight: 600 }}>{v.round_label} · Выбор {v.side}</span>
+                            <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>{formatBishkek(v.created_at)}</span>
+                          </Link>
+                        </div>
+                      ))
+                    )}
+                  </section>
+                </motion.div>
+              )}
+
+              {subTab === "favorites" && (
+                <motion.section
+                  key="favorites"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  className="liquid-glass"
+                  style={{ borderRadius: 22, padding: 16 }}
+                >
+                  <h3 style={{ margin: "0 0 10px", fontSize: 14.5, fontWeight: 800 }}>Избранные артисты</h3>
+                  {(data?.favorites.length ?? 0) === 0 ? (
+                    <div style={{ fontSize: 13, color: "var(--text-secondary)" }}>
+                      После раскрытия пары ты сможешь сохранить понравившихся артистов сюда.
+                    </div>
+                  ) : (
+                    data!.favorites.map((f, i) => (
+                      <div key={f.id}>
+                        {i > 0 && <div className="editorial-divider" />}
+                        <div className="editorial-row" style={{ padding: "8px 4px" }}>
+                          {f.coverUrl ? (
+                            <img src={f.coverUrl} alt={f.artistName} width={40} height={40} style={{ borderRadius: 10, objectFit: "cover" }} />
+                          ) : (
+                            <span style={{ width: 40, height: 40, borderRadius: 10, background: "rgba(146,61,255,0.18)", display: "grid", placeItems: "center" }}>
+                              <IconHeart size={16} style={{ color: "#FF6D96" }} />
+                            </span>
+                          )}
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div className="truncate" style={{ fontSize: 14, fontWeight: 700 }}>{f.artistName}</div>
+                            <div className="truncate" style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>{f.trackTitle}</div>
+                          </div>
+                          <span className="pill" style={{ height: 22, fontSize: 10 }}>{f.genre}</span>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </motion.section>
+              )}
+
+              {subTab === "settings" && (
+                <motion.section
+                  key="settings"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  className="liquid-glass"
+                  style={{ borderRadius: 22, padding: 16, display: "flex", flexDirection: "column", gap: 14 }}
+                >
+                  <label className="row-between" style={{ fontSize: 14, fontWeight: 600 }}>
+                    <span>Меньше эффектов</span>
+                    <input type="checkbox" className="toggle-switch" checked={reducedMotion} onChange={toggleReducedMotion} />
+                  </label>
+                  <label className="row-between" style={{ fontSize: 14, fontWeight: 600 }}>
+                    <span>Уведомления о заявках</span>
+                    <input
+                      type="checkbox"
+                      className="toggle-switch"
+                      checked={user.notifySubmission}
+                      onChange={(e) => void updateSetting({ notifySubmission: e.target.checked })}
+                    />
+                  </label>
+                  <label className="row-between" style={{ fontSize: 14, fontWeight: 600 }}>
+                    <span>Начало моей пары</span>
+                    <input
+                      type="checkbox"
+                      className="toggle-switch"
+                      checked={user.notifyMatchStart}
+                      onChange={(e) => void updateSetting({ notifyMatchStart: e.target.checked })}
+                    />
+                  </label>
+                  <label className="row-between" style={{ fontSize: 14, fontWeight: 600 }}>
+                    <span>Итоги моих дуэлей</span>
+                    <input
+                      type="checkbox"
+                      className="toggle-switch"
+                      checked={user.notifyMatchResult}
+                      onChange={(e) => void updateSetting({ notifyMatchResult: e.target.checked })}
+                    />
+                  </label>
+                </motion.section>
+              )}
+            </AnimatePresence>
+
+            {/* Quick Crown link for everyone */}
+            <Link to="/king" className="liquid-glass" style={{ borderRadius: 20, padding: "14px 16px", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <span className="row" style={{ gap: 10 }}>
+                <IconCrown size={18} style={{ color: "var(--gold)" }} />
+                <span style={{ fontSize: 14, fontWeight: 700 }}>Трон King of the Arena</span>
+              </span>
+              <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>Перейти</span>
+            </Link>
           </>
         )}
       </div>

@@ -29,6 +29,7 @@ interface AudioEngineValue {
   seek: (sec: number) => void;
   restart: () => void;
   syncServerListen: (aSec: number, bSec: number) => void;
+  getFrequencyData: (target: Uint8Array<ArrayBuffer>) => boolean;
 }
 
 const AudioEngineContext = createContext<AudioEngineValue | null>(null);
@@ -36,6 +37,9 @@ const AudioEngineContext = createContext<AudioEngineValue | null>(null);
 export function AudioEngineProvider({ children }: { children: ReactNode }) {
   const audioARef = useRef<HTMLAudioElement | null>(null);
   const audioBRef = useRef<HTMLAudioElement | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const sourcesAttachedRef = useRef(false);
   const fadeTimerRef = useRef<number | null>(null);
 
   const [track, setTrack] = useState<LoadedTrack | null>(null);
@@ -56,6 +60,50 @@ export function AudioEngineProvider({ children }: { children: ReactNode }) {
     playingRef.current = playing;
     trackRef.current = track;
   }, [activeSide, playing, track]);
+
+  const ensureAnalyser = useCallback(() => {
+    const a = audioARef.current;
+    const b = audioBRef.current;
+    if (!a || !b) return;
+    try {
+      if (!audioCtxRef.current) {
+        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 128;
+        analyser.smoothingTimeConstant = 0.78;
+        analyser.connect(ctx.destination);
+        audioCtxRef.current = ctx;
+        analyserRef.current = analyser;
+      }
+      if (audioCtxRef.current.state === "suspended") {
+        void audioCtxRef.current.resume().catch(() => {});
+      }
+      if (!sourcesAttachedRef.current && analyserRef.current) {
+        const srcA = audioCtxRef.current.createMediaElementSource(a);
+        const srcB = audioCtxRef.current.createMediaElementSource(b);
+        srcA.connect(analyserRef.current);
+        srcB.connect(analyserRef.current);
+        sourcesAttachedRef.current = true;
+      }
+    } catch {
+      // Silently keep native <audio> playback untouched if Web Audio is restricted
+    }
+  }, []);
+
+  const getFrequencyData = useCallback((target: Uint8Array<ArrayBuffer>): boolean => {
+    const analyser = analyserRef.current;
+    if (!analyser || !playingRef.current) return false;
+    try {
+      analyser.getByteFrequencyData(target);
+      let sum = 0;
+      for (let i = 0; i < target.length; i++) sum += target[i] ?? 0;
+      return sum > 8;
+    } catch {
+      return false;
+    }
+  }, []);
 
   useEffect(() => {
     const a = new Audio();
@@ -98,6 +146,7 @@ export function AudioEngineProvider({ children }: { children: ReactNode }) {
       b.pause();
       a.src = "";
       b.src = "";
+      void audioCtxRef.current?.close().catch(() => {});
     };
   }, []);
 
@@ -153,11 +202,12 @@ export function AudioEngineProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const play = useCallback(() => {
+    ensureAnalyser();
     const el = activeSideRef.current === "A" ? audioARef.current : audioBRef.current;
     if (!el) return;
     el.volume = 1;
     void el.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
-  }, []);
+  }, [ensureAnalyser]);
 
   const pause = useCallback(() => {
     audioARef.current?.pause();
@@ -170,7 +220,7 @@ export function AudioEngineProvider({ children }: { children: ReactNode }) {
     else play();
   }, [pause, play]);
 
-  // Smooth ~130ms crossfade between A and B keeping relative playback position
+  // Smooth ~132ms crossfade between A and B keeping relative playback position
   const switchSide = useCallback((target: "A" | "B") => {
     if (activeSideRef.current === target) return;
     const fromEl = activeSideRef.current === "A" ? audioARef.current : audioBRef.current;
@@ -187,13 +237,14 @@ export function AudioEngineProvider({ children }: { children: ReactNode }) {
     setDuration(toDur);
 
     if (playingRef.current) {
+      ensureAnalyser();
       if (toEl.readyState < 2) setLoadingSide(target);
       toEl.volume = 0;
       void toEl.play().catch(() => {});
 
       if (fadeTimerRef.current !== null) window.clearInterval(fadeTimerRef.current);
       const steps = 6;
-      const stepMs = 22; // ~132ms total crossfade
+      const stepMs = 22;
       let step = 0;
       fadeTimerRef.current = window.setInterval(() => {
         step += 1;
@@ -211,7 +262,7 @@ export function AudioEngineProvider({ children }: { children: ReactNode }) {
       fromEl.volume = 0;
       toEl.volume = 1;
     }
-  }, []);
+  }, [ensureAnalyser]);
 
   const seek = useCallback((sec: number) => {
     const el = activeSideRef.current === "A" ? audioARef.current : audioBRef.current;
@@ -251,6 +302,7 @@ export function AudioEngineProvider({ children }: { children: ReactNode }) {
         seek,
         restart,
         syncServerListen,
+        getFrequencyData,
       }}
     >
       {children}

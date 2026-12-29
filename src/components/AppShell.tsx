@@ -4,8 +4,9 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useApp } from "../lib/appContext";
 import { useAudioEngine } from "../lib/audioEngine";
 import { SPRING_PILL } from "../lib/motion";
-import { bindTelegramBackButton } from "../lib/telegram";
+import { bindTelegramBackButton, triggerHaptic } from "../lib/telegram";
 import { BrandMark } from "./BrandMark";
+import { SafeAvatar } from "./SafeAvatar";
 import {
   IconArena,
   IconBack,
@@ -57,12 +58,40 @@ export function AppShell({
     return bindTelegramBackButton(true, () => navigate(-1));
   }, [showBack, navigate]);
 
+  // Hide floating bottom nav dock when virtual mobile keyboard opens
+  useEffect(() => {
+    const isTextInput = (el: EventTarget | null) => {
+      if (!(el instanceof HTMLElement)) return false;
+      const tag = el.tagName.toLowerCase();
+      return tag === "input" || tag === "textarea" || tag === "select";
+    };
+    const onFocusIn = (e: FocusEvent) => {
+      if (isTextInput(e.target) && (e.target as HTMLInputElement).type !== "checkbox" && (e.target as HTMLInputElement).type !== "range") {
+        document.body.classList.add("keyboard-open");
+      }
+    };
+    const onFocusOut = () => {
+      window.setTimeout(() => {
+        if (!isTextInput(document.activeElement)) {
+          document.body.classList.remove("keyboard-open");
+        }
+      }, 120);
+    };
+    document.addEventListener("focusin", onFocusIn);
+    document.addEventListener("focusout", onFocusOut);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("focusout", onFocusOut);
+      document.body.classList.remove("keyboard-open");
+    };
+  }, []);
+
   const progressPct = user?.rank ? Math.round(user.rank.progress * 100) : 0;
   const ringDeg = Math.round((progressPct / 100) * 360);
 
   return (
     <>
-      {/* Single directional light source */}
+      {/* Single directional atmospheric light source */}
       <div className="ambient-backdrop" aria-hidden="true">
         <div className={`ambient-orb ambient-orb--${ambientMode}`} />
       </div>
@@ -74,12 +103,16 @@ export function AppShell({
               <button
                 type="button"
                 aria-label="Назад"
-                onClick={() => navigate(-1)}
+                onClick={() => {
+                  triggerHaptic("light");
+                  navigate(-1);
+                }}
                 style={{
                   width: 38,
                   height: 38,
                   borderRadius: 99,
                   background: "rgba(248,247,252,0.08)",
+                  border: "1px solid rgba(255,255,255,0.14)",
                   display: "grid",
                   placeItems: "center",
                   color: "var(--text-primary)",
@@ -89,7 +122,7 @@ export function AppShell({
               </button>
             ) : null}
             {title ? (
-              <span style={{ fontSize: 16, fontWeight: 700, letterSpacing: "-0.01em" }}>{title}</span>
+              <span style={{ fontSize: 16.5, fontWeight: 800, letterSpacing: "-0.02em" }}>{title}</span>
             ) : (
               <Link to="/" aria-label="CXRNER ARENA главная">
                 <BrandMark />
@@ -97,12 +130,22 @@ export function AppShell({
             )}
           </div>
 
-          <div className="row" style={{ gap: 10 }}>
+          <div className="row" style={{ gap: 8 }}>
             {anyLive && (
               <span className="pill pill--live" title="Активный эфир">
                 <span className="live-dot" />
                 <span>В эфире{livePresence > 0 ? ` · ${livePresence}` : ""}</span>
               </span>
+            )}
+            {user && !title && (
+              <Link
+                to="/drop"
+                className="pill pill--chrome tabular"
+                style={{ height: 28, padding: "0 10px", fontSize: 11.5 }}
+                aria-label="CX Coins"
+              >
+                {user.coins} CX
+              </Link>
             )}
             <Link
               to="/profile"
@@ -112,35 +155,13 @@ export function AppShell({
                 height: 38,
                 borderRadius: "50%",
                 padding: 2,
-                background: `conic-gradient(#6ADFFF 0deg, #923DFF ${Math.max(40, ringDeg)}deg, rgba(248,247,252,0.14) ${Math.max(40, ringDeg)}deg 360deg)`,
+                background: `conic-gradient(#6ADFFF 0deg, #923DFF ${Math.max(48, ringDeg)}deg, rgba(248,247,252,0.14) ${Math.max(48, ringDeg)}deg 360deg)`,
                 display: "grid",
                 placeItems: "center",
+                boxShadow: "0 4px 16px rgba(146,61,255,0.22)",
               }}
             >
-              <span
-                style={{
-                  width: "100%",
-                  height: "100%",
-                  borderRadius: "50%",
-                  background: "#161022",
-                  display: "grid",
-                  placeItems: "center",
-                  fontSize: 12,
-                  fontWeight: 800,
-                  color: "var(--text-primary)",
-                  overflow: "hidden",
-                }}
-              >
-                {user?.avatarUrl ? (
-                  <img
-                    src={user.avatarUrl}
-                    alt={user.displayName}
-                    style={{ width: "100%", height: "100%", objectFit: "cover" }}
-                  />
-                ) : (
-                  (user?.displayName || "CX").slice(0, 1).toUpperCase()
-                )}
-              </span>
+              <SafeAvatar src={user?.avatarUrl} alt={user?.displayName || "C"} size="100%" fontSize={12.5} background="#110C1A" />
             </Link>
           </div>
         </header>
@@ -150,19 +171,23 @@ export function AppShell({
         {!hideNav && (
           <div className="bottom-dock">
             {showMiniPlayer && audio.track && (
-              <div className="mini-player glass-panel">
+              <div className="mini-player liquid-glass">
                 <span
                   style={{
-                    width: 28,
-                    height: 28,
+                    width: 30,
+                    height: 30,
                     borderRadius: 99,
                     background: audio.activeSide === "B" ? "var(--accent-b)" : "var(--accent-a)",
-                    color: audio.activeSide === "B" ? "#08060E" : "#FFFFFF",
+                    color: audio.activeSide === "B" ? "#06040B" : "#FFFFFF",
                     display: "grid",
                     placeItems: "center",
                     fontSize: 12,
                     fontWeight: 800,
                     flexShrink: 0,
+                    boxShadow:
+                      audio.activeSide === "B"
+                        ? "0 0 14px rgba(106,223,255,0.5)"
+                        : "0 0 14px rgba(146,61,255,0.5)",
                   }}
                 >
                   {audio.activeSide}
@@ -182,12 +207,16 @@ export function AppShell({
                 <button
                   type="button"
                   aria-label={audio.playing ? "Пауза" : "Играть"}
-                  onClick={() => audio.togglePlay()}
+                  onClick={() => {
+                    triggerHaptic("light");
+                    audio.togglePlay();
+                  }}
                   style={{
                     width: 38,
                     height: 38,
                     borderRadius: 99,
-                    background: "rgba(248,247,252,0.12)",
+                    background: "var(--cta-bg)",
+                    color: "var(--cta-text)",
                     display: "grid",
                     placeItems: "center",
                   }}
@@ -197,7 +226,7 @@ export function AppShell({
               </div>
             )}
 
-            <nav className="nav-bar glass-panel" aria-label="Основная навигация">
+            <nav className="nav-bar" aria-label="Основная навигация">
               {NAV_ITEMS.map((item) => {
                 const active =
                   item.to === "/"
@@ -209,6 +238,7 @@ export function AppShell({
                     key={item.to}
                     to={item.to}
                     className={`nav-item ${active ? "nav-item--active" : ""}`}
+                    onClick={() => triggerHaptic("selection")}
                   >
                     {active && (
                       <motion.span
