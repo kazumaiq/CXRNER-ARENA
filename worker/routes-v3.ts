@@ -1,3 +1,5 @@
+import { THEMES } from "../shared/appearance";
+import { readTheme, writeTheme } from "./appearance";
 import { saveTrack, trackDTO, trackLocked } from "./track-save";
 import type { Hono } from "hono";
 import { z } from "zod";
@@ -63,6 +65,23 @@ const publicTrack = `t.is_public_demo = 1 AND t.clean_status = 'clean' AND t.mod
     AND m.is_blind=1 AND m.status IN ('listening','voting','closed','tie'))`;
 
 export function registerV3Routes(app: Hono<AppEnv>): void {
+  app.get("/api/profile/theme", async (c) => {
+    const user = c.get("user");
+    if (!user) return c.json({ error: "unauthorized" }, 401);
+    c.header("Cache-Control", "private, no-store");
+    return c.json({ userId: user.id, theme: await readTheme(c.env.DB, user.id) });
+  });
+
+  app.post("/api/profile/theme", async (c) => {
+    const user = c.get("user");
+    if (!user) return c.json({ error: "unauthorized" }, 401);
+    const body = z.object({ theme: z.enum(THEMES) }).strict().safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: "invalid_theme" }, 400);
+    await writeTheme(c.env.DB, user.id, body.data.theme);
+    return c.json({ userId: user.id, theme: body.data.theme });
+  });
+
+
   // ---------------------------------------------------------------------------
   // Season & Active Battles Feed
   // ---------------------------------------------------------------------------

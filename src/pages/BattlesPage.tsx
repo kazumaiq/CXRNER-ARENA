@@ -122,10 +122,10 @@ export function BattlesPage() {
     <AppShell title="Баттлы">
       <div className="col" style={{ gap: 16 }}>
         {/* Segmented Tabs */}
-        <div className="no-scrollbar" style={{ display: "flex", gap: 6, overflowX: "auto" }}>
+        <div className="artist-tabs no-scrollbar">
           {(
             [
-              { id: "live", label: "Идут сейчас" },
+              { id: "live", label: "Эфир" },
               { id: "modes", label: "Режимы" },
               { id: "tournaments", label: "Турниры" },
               { id: "special", label: "Спецпроекты" },
@@ -134,8 +134,7 @@ export function BattlesPage() {
             <button
               key={t.id}
               type="button"
-              className={`pill ${tab === t.id ? "pill--a" : ""}`}
-              style={{ height: 34, padding: "0 14px", fontSize: 12.5, flexShrink: 0 }}
+              aria-pressed={tab === t.id}
               onClick={() => setActiveTab(t.id)}
             >
               {t.label}
@@ -183,7 +182,8 @@ export function BattlesPage() {
                 <div className="skeleton-shimmer" style={{ height: 84, borderRadius: 20 }} />
               </div>
             ) : battles.length === 0 ? (
-              <div className="cosmic-card-chamfer" style={{ padding: "26px 16px", textAlign: "center" }}>
+              <div className="arena-empty">
+                <img src="/art/medallion-challenge.webp" width="134" height="134" alt="" />
                 <div style={{ fontSize: 15, fontWeight: 800 }}>
                   {statusFilter === "live" ? "Сейчас нет активных голосований" : "Завершённых дуэлей пока нет"}
                 </div>
@@ -192,7 +192,7 @@ export function BattlesPage() {
                 </p>
                 <button
                   type="button"
-                  className="btn-milky"
+                  className="arena-action"
                   onClick={() => {
                     setMmMode("quick_battle");
                     setMmOpen(true);
@@ -260,9 +260,9 @@ export function BattlesPage() {
                 className="cosmic-card-chamfer"
                 style={{ padding: 14, display: "flex", alignItems: "center", gap: 12, textAlign: "left" }}
               >
-                <img src={m.img} alt={m.mode} style={{ width: 64, height: 64, borderRadius: 16, objectFit: "cover", flexShrink: 0 }} />
+                <img className="mode-thumb" src={m.img} alt="" style={{ width: 64, height: 64, borderRadius: 16, objectFit: "cover", flexShrink: 0 }} />
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 15, fontWeight: 900, color: m.accent }}>{GAME_MODE_LABELS[m.mode]}</div>
+                  <div className="mode-title">{GAME_MODE_LABELS[m.mode]}</div>
                   <div style={{ fontSize: 12.5, color: "var(--text-primary)", marginTop: 2 }}>{m.desc}</div>
                   <div style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 3 }}>{m.rules}</div>
                 </div>

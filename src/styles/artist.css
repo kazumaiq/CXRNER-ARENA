@@ -1,0 +1,202 @@
+/* Theme tokens are scoped so the three previews can sit side by side. */
+:root, [data-theme="pulse"] {
+  --arena-acid:#c5ff30; --tint:#e3ff85; --ink:#080611; --panel:#151222;
+  --glow:#9744ff; --ice:#76e2ff; --orb:#c18aff; --hue:0deg;
+  --poster:"Oswald","Manrope",sans-serif;
+}
+[data-theme="frost"] {
+  --arena-acid:#67ffec; --tint:#abfbff; --ink:#020c17; --panel:#0a1c30;
+  --glow:#287bff; --ice:#66fff5; --orb:#92caff; --hue:-54deg;
+}
+[data-theme="flare"] {
+  --arena-acid:#ff9b52; --tint:#ffce77; --ink:#100608; --panel:#271116;
+  --glow:#ff3059; --ice:#ffb15a; --orb:#ff8291; --hue:90deg;
+}
+:root[data-theme] {
+  --bg:var(--ink); --surface:var(--panel); --accent-a:var(--glow); --accent-a-bright:var(--orb);
+  --accent-a-soft:color-mix(in srgb,var(--glow) 20%,transparent);
+  --accent-a-glow:color-mix(in srgb,var(--glow) 43%,transparent);
+  --accent-b:var(--ice); --accent-b-soft:color-mix(in srgb,var(--ice) 15%,transparent);
+  --text-secondary:color-mix(in srgb,#ccc 81%,var(--orb));
+  --surface-elevated:color-mix(in srgb,var(--panel),white 6%);
+  --surface-glass-strong:color-mix(in srgb,var(--ink) 91%,transparent);
+  --surface-glass:color-mix(in srgb,var(--panel) 78%,transparent);
+}
+.app-header,.nav-bar,.cosmic-sheet { background:color-mix(in srgb,var(--ink) 93%,transparent); border-color:#fff2; }
+.nav-bar { background:linear-gradient(color-mix(in srgb,var(--panel) 94%,transparent),var(--ink)); }
+.nav-active-pill { box-shadow:0 0 12px var(--arena-acid); }
+.screen-title,.section-title,.mode-title,.arena-empty>div:first-of-type {
+  font:700 clamp(21px,6.2vw,27px)/1.16 var(--poster); text-transform:uppercase;
+  letter-spacing:-.025em; transform:skewX(-8deg); padding-inline:3px;
+}
+.screen-title { font-size:23px; }
+.section-title { display:flex; align-items:center; gap:9px; }
+.section-title::before { content:""; height:.92em; width:5px; background:var(--arena-acid); box-shadow:3px 0 var(--ink),5px 0 var(--arena-acid); margin-right:3px; flex:none; }
+.section-link { font-weight:800; color:var(--arena-acid); min-height:36px; }
+.arena-action,.cosmic-btn-radar,.demo-actions button:first-child {
+  color:#08080a; background:linear-gradient(112deg,var(--arena-acid) 28%,var(--tint));
+  box-shadow:inset 0 1px #fff7,0 6px 25px color-mix(in srgb,var(--arena-acid) 10%,transparent);
+}
+.cosmic-btn-radar { border-radius:15px; font-family:var(--arena-display); font-size:13px; }
+.arena-share,.arena-friend,.cosmic-card-chamfer,.demo-editor,.demo-item,.staff-panel,.theme-studio {
+  background:linear-gradient(135deg,#ffffff08,transparent 52%),color-mix(in srgb,var(--panel) 87%,transparent);
+  border:1px solid #ffffff21; box-shadow:inset 0 1px #ffffff0b;
+}
+.cosmic-card-chamfer,.staff-panel,.theme-studio { border-radius:18px; }
+.pill--a,.pill--b { color:var(--text-primary); border-color:var(--accent-a-glow); }
+.arena-feature { background:linear-gradient(var(--ink) 72%,transparent); }
+.arena-space::before,.arena-crown,.pass-banner,.mode-poster img,.mode-thumb,.throne-poster img,.season-cut img,.arena-empty>img {
+  filter:hue-rotate(var(--hue)); transition:filter .4s;
+}
+.arena-idol .arena-brand,.arena-brand { filter:drop-shadow(0 4px 13px var(--accent-a-glow)); }
+.arena-idol::before,.arena-idol::after { box-shadow:0 0 20px var(--glow),inset 0 0 17px var(--accent-a-glow); border-color:var(--orb); }
+.arena-idol::after { background:var(--accent-a-glow); }
+.arena-challenge { background:radial-gradient(ellipse 38% 100% at 16% 88%,var(--accent-a-glow),transparent),var(--panel); border-color:var(--accent-a-glow); }
+.arena-tally b { color:var(--ice); }
+.arena-tally > div { background:var(--ice); }
+.arena-tally span { background:linear-gradient(95deg,var(--glow),var(--orb)); }
+.duel-deck { --light:var(--orb); }
+.duel-deck[data-side=B] { --light:var(--ice); }
+.demo-preview .demo-wave i { background:linear-gradient(var(--tint),var(--arena-acid)); }
+.demo-list .demo-row[aria-pressed=true] { border-color:var(--arena-acid); background:color-mix(in srgb,var(--arena-acid) 6%,transparent); }
+.toggle-switch:checked { background:var(--glow); }
+input,textarea,select { accent-color:var(--arena-acid); }
+button:active:not(:disabled),.palette-link:active { transform:scale(.98); }
+
+/* Artist pass */
+.artist-pass,.mode-poster,.season-cut,.throne-poster,.arena-empty {
+  isolation:isolate; position:relative; overflow:hidden; background:var(--ink);
+  border:1px solid #fff3; border-radius:19px;
+}
+.artist-pass { margin-top:6px; padding:16px; background:linear-gradient(132deg,var(--panel),var(--ink) 88%); }
+.pass-banner,.pass-grid,.pass-stamp {
+  position:absolute; z-index:-1; pointer-events:none;
+}
+.pass-banner { inset:0; width:100%; height:72%; object-fit:cover; opacity:.78; mask-image:linear-gradient(#000 12%,transparent); }
+.pass-grid { inset:0; background:radial-gradient(ellipse at 76% 12%,var(--accent-a-glow),transparent 56%),
+  radial-gradient(#fff3 .8px,transparent 1px) 0 0 / 5px 5px;
+  mask-image:linear-gradient(205deg,#000,transparent 70%); }
+.pass-stamp { top:27px; right:-14px; transform:rotate(14deg); opacity:.94; }
+.pass-stamp img { width:clamp(130px,42vw,185px); height:auto; }
+.pass-tools,.pass-title,.pass-rank,.theme-shortcut,.palette-link,.theme-name,.artist-discover {
+  display:flex; align-items:center; gap:8px;
+}
+.pass-tools,.pass-rank,.theme-name { justify-content:space-between; }
+.pass-tools { align-items:flex-start; }
+.pass-face { width:76px; height:76px; border-radius:50%; box-shadow:0 0 0 3px var(--ink),0 0 0 5px var(--arena-acid),0 0 30px var(--accent-a-glow); margin:4px 0 0 4px; }
+.theme-shortcut { background:#06060de8; font:800 12px Manrope,sans-serif; padding:0 12px; min-height:40px; border:1px solid #ffffff45; border-radius:13px; }
+.theme-shortcut span { width:10px; height:10px; border-radius:50%; background:var(--arena-acid); }
+.theme-shortcut[aria-pressed=true] { border-color:var(--arena-acid); }
+.pass-title { margin:13px 0 4px; color:var(--arena-acid); width:fit-content; max-width:100%; text-shadow:0 2px 8px var(--ink); }
+.pass-title svg { flex:none; }
+.pass-title h1 { margin:0; font:900 clamp(22px,6.4vw,31px)/1.17 var(--arena-display); letter-spacing:-.06em; color:white; overflow-wrap:anywhere; }
+.pass-line { font-size:12px; color:var(--text-secondary); font-weight:700; overflow-wrap:anywhere; }
+.pass-numbers { display:grid; grid-template-columns:1.18fr 1fr 1fr 1.1fr; padding:14px 0; margin-top:14px; border-block:1px solid #fff2; }
+.pass-numbers div { text-align:center; display:grid; min-width:0; gap:4px; }
+.pass-numbers div+div { border-left:1px solid #fff2; }
+.pass-numbers b,.mode-index,.season-label,.mission-count,.pass-rank,.theme-name,.palette-link b {
+  font:700 23px/1.14 var(--poster); text-transform:uppercase; font-variant-numeric:tabular-nums;
+}
+.pass-numbers b { overflow-wrap:anywhere; }
+.pass-numbers div:last-child b { color:var(--arena-acid); }
+.pass-numbers div>span { font-size:10px; font-weight:800; color:var(--text-secondary); text-transform:uppercase; letter-spacing:.065em; }
+.pass-rank { margin-top:11px; color:var(--orb); font-size:13px; letter-spacing:.06em; }
+.pass-rank span:last-child { color:var(--text-secondary); }
+.palette-link,.artist-discover { width:100%; min-height:48px; padding:0 13px; border:1px solid #fff2; background:var(--panel); border-radius:13px; font-size:13px; font-weight:800; }
+.palette-link b,.artist-discover svg:last-child { margin-left:auto; color:var(--arena-acid); font-size:17px; }
+.palette-chips { display:flex; padding-left:6px; }
+.palette-chips i { width:19px; height:19px; border-radius:50%; border:2px solid var(--panel); background:var(--glow); margin-left:-7px; }
+.palette-chips i:nth-child(2) { background:var(--ice); }
+.palette-chips i:last-child { background:var(--arena-acid); }
+.theme-studio { padding:15px 12px 12px; }
+.theme-options { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px; margin:14px 0 11px; }
+.theme-options button {
+  border-radius:14px; background:var(--ink); overflow:hidden; border:1px solid #fff3;
+  transition:transform .16s ease-out,border-color .2s;
+}
+.theme-options button:disabled { opacity:1; }
+.theme-options button[aria-pressed=true] { border-color:var(--arena-acid); box-shadow:0 0 0 1px var(--arena-acid); }
+.theme-preview { position:relative; isolation:isolate; display:grid; place-items:center; height:clamp(80px,23vw,108px); }
+.theme-preview::before { content:""; position:absolute; inset:0; background:url(/art/arena-space.webp) top center/cover; filter:hue-rotate(var(--hue)); z-index:-1; }
+.theme-name { padding:10px 9px; font-size:17px; color:var(--arena-acid); }
+.theme-name i { display:grid; place-items:center; width:16px; height:16px; flex:none; color:black; border-radius:50%; background:var(--arena-acid); }
+.theme-name i:empty { background:transparent; border:1px solid #ffffff50; }
+.theme-note { font-size:12px; color:var(--text-secondary); }
+.theme-note[data-status=saved] { color:var(--arena-acid); }
+.theme-note[data-status=failed] { color:var(--danger); }
+.artist-tabs { display:flex; gap:4px; padding:0; border-bottom:1px solid #fff2; overflow:auto; scrollbar-width:none; }
+.artist-tabs button { flex:1 0 auto; padding:0 4px; min-height:44px; font:700 clamp(13px,3.8vw,16px)/1.25 var(--poster); text-transform:uppercase; color:var(--text-secondary); border-bottom:3px solid transparent; }
+.artist-tabs button[aria-pressed=true] { border-bottom-color:var(--arena-acid); color:var(--arena-acid); }
+.artist-settings>.cosmic-card-chamfer>div:first-child,.demo-info b,.mission h3 {
+  font-family:var(--arena-display); font-weight:700; letter-spacing:-.035em;
+}
+.artist-settings .input,.artist-settings .textarea { font-size:16px; }
+.staff-panel { padding:14px; }
+.staff-panel .row a { padding:0 9px; border-radius:11px; }
+@media(max-width:359px) {
+ .theme-name { font-size:15px; padding:9px 6px; gap:3px; }
+ .theme-studio { padding-inline:9px; }
+ .artist-tabs button { font-size:12px; padding-inline:2px; }
+}
+
+/* Mode artwork, season progression and missions */
+html:not([data-theme=pulse]) #cxrner-cosmic-universe { filter:hue-rotate(var(--hue)); }
+.mode-strip { display:flex; gap:11px; overflow:auto; margin-inline:calc(-1 * var(--pad-x)); padding:0 var(--pad-x) 4px; scroll-snap-type:x mandatory; scroll-padding:var(--pad-x); }
+.mode-poster { flex:0 0 46%; min-height:178px; scroll-snap-align:start; display:flex; flex-direction:column; justify-content:flex-end; padding:13px; text-align:left; }
+.mode-poster img,.throne-poster img,.arena-empty::before {
+  position:absolute; z-index:-2; inset:0; width:100%; height:100%; object-fit:cover;
+}
+.mode-poster::after,.throne-poster::after { content:""; position:absolute; inset:0; z-index:-1; background:linear-gradient(180deg,#0003 0%,transparent 32%,var(--ink) 86%); }
+.mode-poster strong,.throne-poster strong,.season-cut h2 { font:700 clamp(21px,5.75vw,28px)/1.14 var(--poster); text-transform:uppercase; letter-spacing:-.04em; transform:skew(-7deg); }
+.mode-poster strong { color:white; text-shadow:0 1px 5px #000; }
+.mode-poster span:last-child { font-size:11.5px; color:var(--text-secondary); font-weight:600; margin-top:6px; }
+.mode-index { position:absolute; top:9px; left:12px; font-size:17px; color:var(--arena-acid); transform:skew(-9deg); text-shadow:0 1px 5px black; }
+.mode-index i { display:inline-block; width:13px; height:12px; margin-left:4px; transform:skewX(-18deg); background:repeating-linear-gradient(90deg,currentColor 0 2px,transparent 2px 5px); }
+.mode-title { color:var(--arena-acid); }
+.season-cut { padding:18px; background:radial-gradient(ellipse at 95% 14%,var(--accent-a-glow),transparent 70%),var(--panel); }
+.season-cut::before { content:""; position:absolute; inset:0; z-index:-1; background:repeating-linear-gradient(112deg,transparent 0 8px,#ffffff13 8px 9px); mask-image:linear-gradient(95deg,transparent 20%,#000); }
+.season-cut img { position:absolute; width:39%; right:-3%; top:-12px; transform:rotate(12deg); z-index:-1; mask-image:linear-gradient(black 52%,transparent); }
+.season-label,.throne-poster>span { font-size:13px; color:var(--arena-acid); letter-spacing:.11em; }
+.season-cut h2 { font-size:clamp(26px,7.4vw,34px); margin:5px 0; max-width:72%; text-shadow:1px 1px 7px var(--ink); }
+.season-rating { color:white; display:inline-flex; align-items:center; gap:4px; font-size:13px; font-weight:800; min-height:36px; }
+.season-rating svg { color:var(--arena-acid); }
+.season-cut .row-between { font-size:11.5px; color:var(--text-secondary); margin-top:10px; gap:8px; }
+.season-cut progress,.mission progress { display:block; height:5px; width:100%; border:none; border-radius:3px; overflow:hidden; appearance:none; background:#ffffff15; }
+progress::-webkit-progress-bar { background:transparent; }
+progress::-webkit-progress-value { background:linear-gradient(95deg,var(--glow),var(--arena-acid)); }
+progress::-moz-progress-bar { background:var(--arena-acid); }
+.mission-list { border-block:1px solid #fff2; }
+.mission { display:grid; align-items:center; grid-template-columns:auto minmax(0,1fr) auto; gap:10px; padding:15px 0; }
+.mission+.mission { border-top:1px solid #ffffff18; }
+.mission-icon { display:grid; place-items:center; width:40px; aspect-ratio:1; color:var(--arena-acid); background:linear-gradient(145deg,var(--accent-a-glow),var(--panel)); border:1px solid var(--accent-a-glow); border-radius:11px; }
+.mission h3 { margin:0; font-size:13px; color:white; }
+.mission p,.mission small { color:var(--text-secondary); font-size:12px; margin:4px 0; }
+.mission small { display:block; color:var(--orb); }
+.mission-reward { display:flex; align-items:center; gap:6px; font:700 12px var(--poster); letter-spacing:.04em; color:var(--arena-acid); }
+.mission-reward i { width:3px; height:3px; border-radius:50%; background:currentColor; }
+.mission-count { font-size:21px; }
+.mission-count em { font-size:15px; font-style:normal; color:var(--text-muted); }
+.mission progress { grid-column:2/-1; height:3px; }
+.mission-done { color:var(--arena-acid); }
+.mission button { font-weight:800; background:var(--arena-acid); color:var(--ink); padding:0 10px; border-radius:10px; min-height:40px; }
+.throne-poster { display:flex; flex-direction:column; justify-content:flex-end; min-height:187px; padding:18px; }
+.throne-poster img { object-position:54% 34%; }
+.throne-poster::after { background:linear-gradient(15deg,var(--ink),transparent 90%),linear-gradient(90deg,var(--ink),transparent 86%); }
+.throne-poster>span { display:flex; align-items:center; gap:7px; }
+.throne-poster strong { font-size:30px; margin:5px 0; max-width:90%; overflow-wrap:anywhere; }
+.throne-poster p { font-weight:700; font-size:12px; margin:0; max-width:85%; }
+.throne-poster>svg { position:absolute; right:16px; bottom:33px; color:var(--arena-acid); }
+.arena-empty { padding:25px 18px; text-align:center; }
+.arena-empty::before { content:""; background:url(/art/arena-space.webp) center top/cover; filter:hue-rotate(var(--hue)); mask-image:linear-gradient(#000,transparent 65%); }
+.arena-empty>div:first-of-type { font-size:25px !important; margin-top:8px; }
+.arena-empty p { font-size:13px; color:var(--text-secondary); }
+.arena-empty img { object-fit:contain; mix-blend-mode:screen; mask-image:radial-gradient(ellipse,#000 55%,transparent 72%); }
+.artist-settings :is(input:not([type=checkbox]),textarea) { background:var(--ink); }
+@media(prefers-reduced-motion:no-preference) {
+  body:not(.reduced-motion,.gfx-low) .pass-stamp { animation:pass-drift 4s ease-in-out alternate infinite; }
+  body:not(.reduced-motion,.gfx-low) .theme-options [aria-pressed=true] .arena-brand { animation:theme-choose .4s var(--ease-glass); }
+  body:not(.reduced-motion,.gfx-low) :is(.mission-list,.artist-settings,.theme-studio,#arsenal) { animation:studio-in .25s ease-out; }
+  @keyframes pass-drift { to { transform:rotate(9deg) translateY(6px); } }
+  @keyframes theme-choose { from { transform:translateY(3px) scale(.77) rotate(-12deg); } }
+  @keyframes studio-in { from { opacity:.3; transform:translateY(5px); } }
+}

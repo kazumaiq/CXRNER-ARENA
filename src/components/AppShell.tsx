@@ -121,7 +121,7 @@ export function AppShell({
             </button>
           ) : null}
           {title ? (
-            <span className="truncate" style={{ fontSize: 16.5, fontWeight: 800, letterSpacing: "-0.02em" }}>
+            <span className="truncate screen-title">
               {title}
             </span>
           ) : (
@@ -206,10 +206,10 @@ export function AppShell({
               padding: frameClass ? 2.5 : 2,
               background: frameClass
                 ? undefined
-                : `conic-gradient(#6ADFFF 0deg, #923DFF ${Math.max(48, ringDeg)}deg, rgba(248,247,252,0.14) ${Math.max(48, ringDeg)}deg 360deg)`,
+                : `conic-gradient(var(--ice) 0deg, var(--glow) ${Math.max(48, ringDeg)}deg, rgba(248,247,252,0.14) ${Math.max(48, ringDeg)}deg 360deg)`,
               display: "grid",
               placeItems: "center",
-              boxShadow: "0 4px 16px rgba(146,61,255,0.22)",
+              boxShadow: "0 4px 16px var(--accent-a-soft)",
             }}
           >
             <SafeAvatar src={user?.avatarUrl} alt={user?.displayName || "C"} size="100%" fontSize={12.5} background="#110C1A" />
@@ -270,12 +270,12 @@ export function AppShell({
                         textAlign: "left",
                         padding: "12px 14px",
                         borderRadius: 16,
-                        borderColor: n.isRead ? "rgba(255,255,255,0.08)" : "rgba(106,223,255,0.45)",
+                        borderColor: n.isRead ? "rgba(255,255,255,0.08)" : "var(--ice)",
                       }}
                     >
                       <div className="row-between">
                         <span style={{ fontSize: 13.5, fontWeight: 800 }}>{n.title}</span>
-                        {!n.isRead && <span className="live-dot" style={{ background: "var(--accent-b)", boxShadow: "0 0 8px rgba(106,223,255,0.8)" }} />}
+                        {!n.isRead && <span className="live-dot" style={{ background: "var(--accent-b)", boxShadow: "0 0 8px var(--ice)" }} />}
                       </div>
                       <div style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: 4 }}>{n.body}</div>
                     </button>
@@ -307,8 +307,8 @@ export function AppShell({
                   flexShrink: 0,
                   boxShadow:
                     audio.activeSide === "B"
-                      ? "0 0 14px rgba(106,223,255,0.5)"
-                      : "0 0 14px rgba(146,61,255,0.5)",
+                      ? "0 0 14px var(--ice)"
+                      : "0 0 14px var(--accent-a-glow)",
                 }}
               >
                 {audio.activeSide}

@@ -8,12 +8,12 @@ import { DemoEditor, DemoPicker, playable } from "./DemoEditor";
 import { shareTelegramUrl, triggerHaptic } from "../lib/telegram";
 import { IconCheck, IconClose, IconCopy, IconShare, IconSwords } from "./Icons";
 
-const MODES: Array<{ id: GameMode; label: string; desc: string; accent: string }> = [
-  { id: "quick_battle", label: "Quick Battle", desc: "Быстрая авто-дуэль 24/7", accent: "#923DFF" },
-  { id: "ranked_battle", label: "Ranked MMR", desc: "Рейтинг, дивизионы и серии", accent: "#F5CE75" },
-  { id: "blind_listening", label: "Blind Listening", desc: "Имена скрыты до финала", accent: "#6ADFFF" },
-  { id: "king_of_arena", label: "King of Arena", desc: "Вызов чемпиону трона", accent: "#FF7B54" },
-  { id: "friend_battle", label: "Friend Battle", desc: "Личный вызов по ссылке", accent: "#5AF0B5" },
+const MODES: Array<{ id: GameMode; label: string; desc: string }> = [
+  { id: "quick_battle", label: "Quick Battle", desc: "Быстрая авто-дуэль 24/7" },
+  { id: "ranked_battle", label: "Ranked MMR", desc: "Рейтинг, дивизионы и серии" },
+  { id: "blind_listening", label: "Blind Listening", desc: "Имена скрыты до финала" },
+  { id: "king_of_arena", label: "King of Arena", desc: "Вызов чемпиону трона" },
+  { id: "friend_battle", label: "Friend Battle", desc: "Личный вызов по ссылке" },
 ];
 
 const DURATIONS: VotingDurationHours[] = [1, 6, 12, 24, 48];
@@ -188,8 +188,8 @@ export function MatchmakingModal({
                     height: 82,
                     margin: "0 auto 14px",
                     borderRadius: "50%",
-                    background: "radial-gradient(circle, rgba(146,61,255,0.4) 0%, rgba(106,223,255,0.18) 60%, transparent 100%)",
-                    border: "1.5px solid rgba(106,223,255,0.6)",
+                    background: "radial-gradient(circle, var(--accent-a-glow) 0%, var(--accent-b-soft) 60%, transparent 100%)",
+                    border: "1.5px solid var(--ice)",
                     display: "grid",
                     placeItems: "center",
                     color: "var(--accent-b)",
@@ -262,8 +262,8 @@ export function MatchmakingModal({
                             textAlign: "left",
                             padding: "10px 12px",
                             borderRadius: 16,
-                            border: active ? `1px solid ${m.accent}` : "1px solid rgba(255,255,255,0.1)",
-                            background: active ? `${m.accent}22` : "rgba(255,255,255,0.03)",
+                            border: active ? "1px solid var(--arena-acid)" : "1px solid rgba(255,255,255,0.1)",
+                            background: active ? "color-mix(in srgb, var(--arena-acid) 12%, transparent)" : "rgba(255,255,255,0.03)",
                             transition: "all 180ms ease",
                           }}
                         >

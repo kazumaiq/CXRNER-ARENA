@@ -1,3 +1,4 @@
+import { QuestList } from "../components/QuestList";
 import { ArenaHero } from "../components/ArenaHero";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -10,7 +11,6 @@ import {
 import { AnimatedNumber } from "../components/AnimatedNumber";
 import { AppShell } from "../components/AppShell";
 import {
-  IconCheck,
   IconChevronRight,
   IconCrown,
   IconFlame,
@@ -47,7 +47,7 @@ interface SeasonResp {
 }
 
 interface KingResp {
-  throne: { championName: string; championTrack: string; defenses: number; championCoverUrl: string | null } | null;
+  throne: { championName: string; championTrack: string; defenses: number; coverUrl: string | null } | null;
 }
 
 const MODE_CARDS: Array<{
@@ -55,17 +55,16 @@ const MODE_CARDS: Array<{
   title: string;
   sub: string;
   img: string;
-  accent: string;
   to?: string;
 }> = [
-  { mode: "quick_battle", title: "Quick Battle", sub: "Дуэль 24/7 за пару секунд", img: "/art/hero-blind.webp", accent: "#923DFF" },
-  { mode: "ranked_battle", title: "Ranked MMR", sub: "Дивизионы и серии побед", img: "/art/hero-demo-battle.webp", accent: "#F5CE75" },
-  { mode: "blind_listening", title: "Blind Listening", sub: "Имена скрыты до финала", img: "/art/hero-blind.webp", accent: "#6ADFFF" },
-  { mode: "king_of_arena", title: "King of Arena", sub: "Штурмуй трон чемпиона", img: "/art/hero-king.webp", accent: "#FF7B54", to: "/king" },
-  { mode: "producer_challenge", title: "Challenge", sub: "Тема недели и приз", img: "/art/hero-challenge.webp", accent: "#5AF0B5", to: "/challenge" },
-  { mode: "friend_battle", title: "Friend Battle", sub: "Вызов другу по ссылке", img: "/art/medallion-submit.webp", accent: "#C18AFF" },
-  { mode: "tournaments", title: "Турниры", sub: "Сетки 4 / 8 / 16 / 32+", img: "/art/medallion-bracket.webp", accent: "#6ADFFF", to: "/battles?tab=tournaments" },
-  { mode: "special", title: "Спецэфиры", sub: "DEMO BATTLE 2027", img: "/art/hero-drop.webp", accent: "#F5CE75", to: "/battles?tab=special" },
+  { mode: "quick_battle", title: "Quick Battle", sub: "Быстрая дуэль 1 на 1", img: "/art/hero-drop.webp" },
+  { mode: "ranked_battle", title: "Ranked MMR", sub: "Дивизионы и серии побед", img: "/art/hero-demo-battle.webp" },
+  { mode: "blind_listening", title: "Blind Listening", sub: "Имена скрыты до финала", img: "/art/hero-blind.webp" },
+  { mode: "king_of_arena", title: "King of Arena", sub: "Штурмуй трон чемпиона", img: "/art/hero-king.webp", to: "/king" },
+  { mode: "producer_challenge", title: "Challenge", sub: "Тема недели и приз", img: "/art/hero-challenge.webp", to: "/challenge" },
+  { mode: "friend_battle", title: "Friend Battle", sub: "Вызов другу по ссылке", img: "/art/medallion-submit.webp" },
+  { mode: "tournaments", title: "Турниры", sub: "Сетки 4 / 8 / 16 / 32+", img: "/art/medallion-bracket.webp", to: "/battles?tab=tournaments" },
+  { mode: "special", title: "Спецэфиры", sub: "DEMO BATTLE 2027", img: "/art/hero-drop.webp", to: "/battles?tab=special" },
 ];
 
 export function HomePage() {
@@ -100,7 +99,7 @@ export function HomePage() {
       apiFetch<SeasonResp>("/api/seasons/current"),
       apiFetch<{ quests: QuestDTO[] }>("/api/quests"),
       apiFetch<{ feed: ActivityFeedDTO[] }>("/api/community/feed"),
-      apiFetch<KingResp>("/api/king"),
+      apiFetch<KingResp>("/api/king/latest"),
     ]);
     if (sRes.status === "fulfilled") setSeasonInfo(sRes.value);
     if (qRes.status === "fulfilled") setQuests(qRes.value.quests);
@@ -299,88 +298,33 @@ export function HomePage() {
               Все 8 <IconChevronRight size={14} />
             </Link>
           </div>
-          <div className="no-scrollbar" style={{ display: "flex", gap: 10, overflowX: "auto", margin: "0 -16px", padding: "2px 16px" }}>
-            {MODE_CARDS.map((card) => (
-              <button
-                key={card.mode}
-                type="button"
-                onClick={() => {
-                  triggerHaptic("light");
-                  if (card.to) navigate(card.to);
-                  else openMatchmaker(card.mode as GameMode);
-                }}
-                className="cosmic-card-chamfer"
-                style={{
-                  flex: "0 0 156px",
-                  height: 128,
-                  padding: 12,
-                  textAlign: "left",
-                  display: "flex",
-                  flexDirection: "column",
-                  justifyContent: "flex-end",
-                  position: "relative",
-                }}
-              >
-                <img
-                  src={card.img}
-                  alt={card.title}
-                  style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", opacity: 0.48 }}
-                />
-                <div
-                  style={{
-                    position: "absolute",
-                    inset: 0,
-                    background: `linear-gradient(180deg, rgba(6,4,14,0.2) 0%, rgba(6,4,14,0.92) 88%)`,
-                  }}
-                />
-                <div style={{ position: "relative", zIndex: 2 }}>
-                  <div style={{ width: 22, height: 3, borderRadius: 99, background: card.accent, marginBottom: 6 }} />
-                  <div style={{ fontSize: 13.5, fontWeight: 900, lineHeight: 1.15 }}>{card.title}</div>
-                  <div style={{ fontSize: 10.5, color: "var(--text-secondary)", marginTop: 2 }}>{card.sub}</div>
-                </div>
+          <div className="mode-strip no-scrollbar">
+            {MODE_CARDS.map((card, index) => (
+              <button key={card.mode} className="mode-poster" type="button" onClick={() => {
+                if (card.to) { triggerHaptic("light"); navigate(card.to); }
+                else openMatchmaker(card.mode as GameMode);
+              }}>
+                <img src={card.img} alt="" />
+                <span className="mode-index">0{index + 1} <i/></span>
+                <strong>{card.title}</strong>
+                <span>{card.sub}</span>
               </button>
             ))}
           </div>
         </section>
 
-        {/* Season 01 & Personal Progress Card */}
-        <section className="cosmic-card-chamfer" style={{ padding: 16 }}>
-          <div className="row-between" style={{ marginBottom: 10 }}>
-            <div>
-              <div style={{ fontSize: 10.5, fontWeight: 900, letterSpacing: "0.14em", color: "var(--gold)" }}>
-                СЕЗОН {String(seasonInfo?.season?.number ?? 1).padStart(2, "0")} · {seasonInfo?.season?.title || "NEBULA GENESIS"}
-              </div>
-              <div style={{ fontSize: 18, fontWeight: 900, marginTop: 2 }}>
-                {user ? `${user.division.current} · ${user.rank.current}` : "Войди, чтобы копить MMR"}
-              </div>
+        <section className="season-cut">
+          <img src="/art/medallion-bracket.webp" alt="" />
+          <div className="season-label">Сезон {String(seasonInfo?.season?.number ?? 1).padStart(2, "0")}</div>
+          <h2>{seasonInfo?.season?.title || "Nebula Genesis"}</h2>
+          {user ? <>
+            <Link to="/profile" className="season-rating">{user.division.current} · <AnimatedNumber value={user.mmr} /> MMR <IconChevronRight size={15}/></Link>
+            <progress aria-label="Уровень дивизиона" max={1} value={user.division.progress}/>
+            <div className="row-between">
+              <span>Серия побед {user.winStreak}</span>
+              <span>{user.division.next ? "До " + user.division.next + " · " + user.division.remaining + " MMR" : "Макс. дивизион"}</span>
             </div>
-            <Link to="/profile" className="pill pill--chrome" style={{ height: 30 }}>
-              <AnimatedNumber value={user?.mmr ?? 1000} /> MMR
-            </Link>
-          </div>
-          {user ? (
-            <>
-              <div style={{ height: 8, borderRadius: 99, background: "rgba(255,255,255,0.08)", overflow: "hidden" }}>
-                <div
-                  style={{
-                    height: "100%",
-                    width: `${Math.round(user.division.progress * 100)}%`,
-                    background: `linear-gradient(90deg, ${user.division.color}, #6ADFFF)`,
-                    borderRadius: 99,
-                    transition: "width 500ms ease",
-                  }}
-                />
-              </div>
-              <div className="row-between" style={{ marginTop: 8, fontSize: 11.5, color: "var(--text-secondary)" }}>
-                <span>Серия побед: <strong style={{ color: "#FFFFFF" }}>{user.winStreak}</strong></span>
-                <span>{user.division.next ? `До ${user.division.next}: ${user.division.remaining} MMR` : "Макс. дивизион"}</span>
-              </div>
-            </>
-          ) : (
-            <Link to="/profile" className="btn-milky" style={{ width: "100%", marginTop: 6 }}>
-              Открыть игровой профиль
-            </Link>
-          )}
+          </> : <Link to="/profile" className="season-rating">Войти через Telegram <IconChevronRight size={16}/></Link>}
         </section>
 
         {/* Daily Quests */}
@@ -389,90 +333,37 @@ export function HomePage() {
             <div className="section-head">
               <h2 className="section-title">Ежедневные задания</h2>
               <Link to="/profile?tab=quests" className="section-link">
-                Все задания <IconChevronRight size={14} />
+                Все <IconChevronRight size={14} />
               </Link>
             </div>
-            <div className="col" style={{ gap: 8 }}>
-              {dailyQuests.map((q) => {
-                const pct = Math.min(100, Math.round((q.progress / Math.max(1, q.targetCount)) * 100));
-                return (
-                  <div key={q.id} className="liquid-glass" style={{ padding: "12px 14px", borderRadius: 18 }}>
-                    <div className="row-between" style={{ gap: 8 }}>
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div style={{ fontSize: 13.5, fontWeight: 800 }}>{q.title}</div>
-                        <div style={{ fontSize: 11.5, color: "var(--text-secondary)", marginTop: 2 }}>{q.description}</div>
-                      </div>
-                      {q.claimed ? (
-                        <span className="pill pill--ok"><IconCheck size={12} /> Забрано</span>
-                      ) : q.completed ? (
-                        <button
-                          type="button"
-                          className="btn-milky"
-                          disabled={claimingId === q.id}
-                          onClick={() => handleClaimQuest(q.id)}
-                          style={{ minHeight: 34, padding: "0 12px", fontSize: 12 }}
-                        >
-                          Забрать
-                        </button>
-                      ) : (
-                        <span className="pill tabular" style={{ fontSize: 11 }}>
-                          {q.progress}/{q.targetCount}
-                        </span>
-                      )}
-                    </div>
-                    <div style={{ marginTop: 8, height: 5, borderRadius: 99, background: "rgba(255,255,255,0.08)", overflow: "hidden" }}>
-                      <div style={{ height: "100%", width: `${pct}%`, background: "linear-gradient(90deg, #923DFF, #6ADFFF)" }} />
-                    </div>
-                    <div style={{ fontSize: 10.5, color: "var(--gold)", marginTop: 5, fontWeight: 700 }}>
-                      Награда: +{q.rewardXp} XP · +{q.rewardCoins} CX
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            <QuestList quests={dailyQuests} claimingId={claimingId} onClaim={handleClaimQuest}/>
           </section>
         )}
 
         {/* King of the Arena Spotlight */}
         <Link
           to="/king"
-          className="cosmic-card-chamfer"
-          style={{ position: "relative", padding: 18, minHeight: 148, display: "flex", alignItems: "flex-end" }}
+          className="throne-poster"
         >
-          <img
-            src="/art/king-throne-stage.webp"
-            alt="Король Арены"
-            style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", opacity: 0.56 }}
-          />
-          <div style={{ position: "absolute", inset: 0, background: "linear-gradient(90deg, rgba(6,4,14,0.94) 0%, rgba(6,4,14,0.6) 55%, rgba(6,4,14,0.22) 100%)" }} />
-          <div style={{ position: "relative", zIndex: 2, width: "100%" }} className="row-between">
-            <div>
-              <div className="pill pill--gold" style={{ height: 22, fontSize: 10, marginBottom: 6 }}>
-                <IconCrown size={12} /> KING OF THE ARENA
-              </div>
-              <div style={{ fontSize: 19, fontWeight: 900 }}>
-                {king ? king.championName : "Трон свободен"}
-              </div>
-              <div style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: 2 }}>
-                {king ? `${king.championTrack} · Защит: ${king.defenses}` : "Стань первым чемпионом и удержи корону"}
-              </div>
-            </div>
-            <IconChevronRight size={20} style={{ color: "var(--gold)", flexShrink: 0 }} />
-          </div>
+          <img src="/art/king-throne-stage.webp" alt="" />
+          <span><IconCrown size={15}/> KING OF THE ARENA</span>
+          <strong>{king?.championName || "Трон свободен"}</strong>
+          <p>{king ? king.championTrack + " · Защит " + king.defenses : "Займи трон и удержи корону"}</p>
+          <IconChevronRight size={24} />
         </Link>
 
         {/* Recent Community Activity Feed */}
         <section className="col" style={{ gap: 10 }}>
           <div className="section-head">
-            <h2 className="section-title">События сообщества</h2>
+            <h2 className="section-title">В сообществе</h2>
             <Link to="/community" className="section-link">
-              Сообщество <IconChevronRight size={14} />
+              Лента <IconChevronRight size={14} />
             </Link>
           </div>
           {feed.length === 0 ? (
-            <div className="liquid-glass" style={{ padding: 16, borderRadius: 20, textAlign: "center", fontSize: 13, color: "var(--text-secondary)" }}>
-              Здесь появятся свежие победы, новые ранги и запуски дуэлей.
-            </div>
+            <Link className="artist-discover" to="/community?tab=artists">
+              <IconSpark size={20}/> Найти артистов для баттла <IconChevronRight size={18}/>
+            </Link>
           ) : (
             <div className="col" style={{ gap: 8 }}>
               {feed.slice(0, 5).map((item) => (

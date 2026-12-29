@@ -1,3 +1,4 @@
+import { useAppearance } from "./appearance";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import {
   parseStartParam,
@@ -13,7 +14,7 @@ import { initTelegramMiniApp } from "./telegram";
 
 type AmbientMode = "neutral" | "a" | "b" | "reveal" | "throne";
 
-interface AppContextValue {
+interface AppContextValue extends ReturnType<typeof useAppearance> {
   user: AuthUser | null;
   authLoading: boolean;
   devImpersonation: boolean;
@@ -46,6 +47,7 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
+  const appearance = useAppearance(user?.id);
   const [authLoading, setAuthLoading] = useState(true);
   const [devImpersonation, setDevImpersonation] = useState(false);
   const [events, setEvents] = useState<EventSummaryDTO[]>([]);
@@ -278,6 +280,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         ambientMode,
         setAmbientMode,
         reducedMotion,
+        ...appearance,
         toggleReducedMotion,
         graphicsQuality,
         setGraphicsQuality,

@@ -1,13 +1,18 @@
+import { ThemePicker } from "../components/ThemePicker";
+import { QuestList } from "../components/QuestList";
+import { BrandMark } from "../components/BrandMark";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { ArtistTrackDTO, CosmeticDTO, GraphicsQuality, QuestDTO } from "../../shared/types";
 import { AnimatedNumber } from "../components/AnimatedNumber";
 import { AppShell } from "../components/AppShell";
 import {
+  IconBack,
   IconBroadcast,
   IconCheck,
   IconCopy,
   IconGift,
+  IconExternal,
   IconShare,
   IconShield,
   IconSliders,
@@ -43,6 +48,7 @@ const BANNER_IMAGES: Record<string, string> = {
 export function ProfilePage() {
   const {
     user,
+    theme,
     devImpersonation,
     switchDevRole,
     refreshMe,
@@ -55,7 +61,9 @@ export function ProfilePage() {
     triggerCelebration,
   } = useApp();
   const [params, setParams] = useSearchParams();
-  const [tab, setTab] = useState<TabKey>((params.get("tab") as TabKey) || "arsenal");
+  const tab = (params.get("tab") || "arsenal") as TabKey;
+  const [claiming, setClaiming] = useState("");
+
 
   const [tracks, setTracks] = useState<ArtistTrackDTO[]>([]);
   const [quests, setQuests] = useState<QuestDTO[]>([]);
@@ -110,7 +118,6 @@ export function ProfilePage() {
   }, [devImpersonation]);
 
   const setActiveTab = (t: TabKey) => {
-    setTab(t);
     setParams({ tab: t }, { replace: true });
     triggerHaptic("selection");
   };
@@ -130,14 +137,15 @@ export function ProfilePage() {
   };
 
   const handleClaimQuest = async (qId: string) => {
+    setClaiming(qId);
     try {
       const res = await apiFetch<{ ok: true; xp: number; coins: number }>(`/api/quests/${qId}/claim`, { method: "POST" });
       triggerHaptic("success");
       triggerCelebration({ kind: "reward", badge: "QUEST", title: `+${res.xp} XP · +${res.coins} CX`, subtitle: "Награда получена" });
       await Promise.all([loadData(), refreshMe()]);
     } catch {
-      // ignore
-    }
+      alert("Не удалось получить награду");
+    } finally { setClaiming(""); }
   };
 
   const handleBuyOrEquip = async (item: CosmeticDTO) => {
@@ -157,7 +165,8 @@ export function ProfilePage() {
   if (!user) {
     return (
       <AppShell title="Профиль">
-        <div className="cosmic-card-chamfer" style={{ padding: 26, textAlign: "center" }}>
+        <div className="arena-empty">
+          <BrandMark compact size={104} />
           <h2 className="chrome-text" style={{ margin: 0, fontSize: 22, fontWeight: 900 }}>Вход в CXRNER ARENA</h2>
           <p style={{ fontSize: 13.5, color: "var(--text-secondary)", margin: "10px 0 18px" }}>
             Открой приложение через Telegram-бота @cxrner_arenabot, чтобы сохранять MMR, треки, косметику и награды.
@@ -177,76 +186,50 @@ export function ProfilePage() {
     );
   }
 
-  const bannerImg = BANNER_IMAGES[user.equippedBanner] || "/art/profile-banner.webp";
+  const bannerImg = BANNER_IMAGES[user.equippedBanner] || BANNER_IMAGES.nebula;
   const frameClass = user.equippedFrame !== "default" ? `rank-frame rank-frame--${user.equippedFrame}` : "";
   const isStaff = user.role === "admin" || user.role === "host" || user.role === "judge";
 
   return (
     <AppShell title="Профиль">
       <div className="col" style={{ gap: 14, paddingBottom: 16 }}>
-        {/* HERO ACCOUNT CARD */}
-        <section className="cosmic-card-chamfer" style={{ overflow: "hidden" }}>
-          <div style={{ position: "relative", height: 112 }}>
-            <img src={bannerImg} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", opacity: 0.72 }} />
-            <div style={{ position: "absolute", inset: 0, background: "linear-gradient(180deg, rgba(6,4,14,0.1) 0%, rgba(12,9,24,0.96) 100%)" }} />
+        <section className="artist-pass">
+          <img className="pass-banner" src={bannerImg} alt="" />
+          <div className="pass-grid" aria-hidden="true" />
+          <div className="pass-stamp" aria-hidden="true"><BrandMark compact size={166} /></div>
+          <div className="pass-tools">
+            <div className={"pass-face " + frameClass}>
+              <SafeAvatar src={user.avatarUrl} alt={user.displayName} size="100%" fontSize={26} />
+            </div>
+            <button type="button" className="theme-shortcut" onClick={() => setActiveTab(tab === "settings" ? "arsenal" : "settings")}
+              aria-pressed={tab === "settings"} aria-label={tab === "settings" ? "К профилю" : "Настройки и тема арены"}>
+              {tab === "settings" ? <><IconBack size={16} /> К профилю</> : <><span aria-hidden="true" /> Настройки <IconSliders size={16}/></>}
+            </button>
           </div>
-          <div style={{ padding: "0 16px 16px", marginTop: -36, position: "relative", zIndex: 2 }}>
-            <div className="row-between" style={{ alignItems: "flex-end" }}>
-              <div className={frameClass} style={{ width: 78, height: 78, borderRadius: "50%" }}>
-                <SafeAvatar src={user.avatarUrl} alt={user.displayName} size="100%" fontSize={26} />
-              </div>
-              <Link to={`/u/${user.id}`} className="pill pill--chrome" style={{ height: 30 }}>
-                Публичный профиль
-              </Link>
-            </div>
-            <div style={{ fontSize: 22, fontWeight: 900, marginTop: 10 }}>{user.displayName}</div>
-            <div style={{ fontSize: 12, color: "var(--gold)", fontWeight: 800 }}>
-              {user.equippedTitle} {user.username ? `· @${user.username}` : ""}
-            </div>
-
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6, marginTop: 14 }}>
-              <div className="liquid-glass" style={{ padding: "8px 4px", borderRadius: 12, textAlign: "center" }}>
-                <div className="tabular" style={{ fontSize: 14.5, fontWeight: 900, color: user.division.color }}><AnimatedNumber value={user.mmr} /></div>
-                <div style={{ fontSize: 10, color: "var(--text-secondary)" }}>{user.division.current}</div>
-              </div>
-              <div className="liquid-glass" style={{ padding: "8px 4px", borderRadius: 12, textAlign: "center" }}>
-                <div className="tabular" style={{ fontSize: 14.5, fontWeight: 900 }}><AnimatedNumber value={user.xp} /></div>
-                <div style={{ fontSize: 10, color: "var(--text-secondary)" }}>{user.rank.current}</div>
-              </div>
-              <div className="liquid-glass" style={{ padding: "8px 4px", borderRadius: 12, textAlign: "center" }}>
-                <div className="tabular" style={{ fontSize: 14.5, fontWeight: 900 }}>{user.wins}</div>
-                <div style={{ fontSize: 10, color: "var(--text-secondary)" }}>Серия {user.winStreak}</div>
-              </div>
-              <div className="liquid-glass" style={{ padding: "8px 4px", borderRadius: 12, textAlign: "center" }}>
-                <div className="tabular" style={{ fontSize: 14.5, fontWeight: 900, color: "var(--gold)" }}><AnimatedNumber value={user.coins} /></div>
-                <div style={{ fontSize: 10, color: "var(--text-secondary)" }}>CX Coins</div>
-              </div>
-            </div>
+          <Link to={"/u/" + user.id} aria-label="Публичный профиль" className="pass-title">
+            <h1>{user.displayName}</h1><IconExternal size={18} />
+          </Link>
+          <div className="pass-line">{user.equippedTitle}{user.username && " · @" + user.username}</div>
+          <div className="pass-numbers">
+            <div><b><AnimatedNumber value={user.mmr}/></b><span>MMR</span></div>
+            <div><b><AnimatedNumber value={user.xp}/></b><span>XP</span></div>
+            <div><b>{user.wins}</b><span>Победы</span></div>
+            <div><b><AnimatedNumber value={user.coins}/></b><span>CX Coins</span></div>
           </div>
+          <div className="pass-rank"><span>{user.division.current} / {user.rank.current}</span><span>Серия {user.winStreak}</span></div>
         </section>
 
-        {/* Tabs */}
-        <div className="no-scrollbar" style={{ display: "flex", gap: 6, overflowX: "auto" }}>
-          {(
-            [
-              { id: "arsenal", label: "Арсенал" },
-              { id: "quests", label: "Задания" },
-              { id: "collection", label: "Коллекция" },
-              { id: "referrals", label: "Рефералы" },
-              { id: "settings", label: "Настройки" },
-            ] as const
-          ).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              className={`pill ${tab === t.id ? "pill--a" : ""}`}
-              style={{ height: 34, padding: "0 14px", fontSize: 12.5, flexShrink: 0 }}
-              onClick={() => setActiveTab(t.id)}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+        {tab === "settings" ? <ThemePicker /> :
+          <button className="palette-link" type="button" onClick={() => setActiveTab("settings")}>
+            <span className="palette-chips" aria-hidden="true"><i/><i/><i/></span> Тема арены
+            <b>{theme}</b> <IconExternal size={15} />
+          </button>}
+        {tab !== "settings" && <div className="artist-tabs" role="group" aria-label="Разделы профиля">
+          {([
+            ["arsenal", "Демки"], ["quests", "Задания"], ["collection", "Коллекция"], ["referrals", "Инвайты"],
+          ] as const).map(([id, label]) =>
+            <button key={id} type="button" aria-pressed={tab === id} onClick={() => setActiveTab(id)}>{label}</button>)}
+        </div>}
 
         {/* ARSENAL */}
         {tab === "arsenal" && (
@@ -293,36 +276,7 @@ export function ProfilePage() {
           </section>
         )}
 
-        {/* QUESTS */}
-        {tab === "quests" && (
-          <div className="col" style={{ gap: 10 }}>
-            {quests.map((q) => (
-              <div key={q.id} className="cosmic-card-chamfer" style={{ padding: 14 }}>
-                <div className="row-between" style={{ gap: 8 }}>
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <span className="pill" style={{ height: 18, fontSize: 9.5, marginBottom: 4 }}>
-                      {q.scope === "daily" ? "Ежедневное" : q.scope === "weekly" ? "Еженедельное" : "Сезон 01"}
-                    </span>
-                    <div style={{ fontSize: 14.5, fontWeight: 800 }}>{q.title}</div>
-                    <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>{q.description}</div>
-                  </div>
-                  {q.claimed ? (
-                    <span className="pill pill--ok"><IconCheck size={12} /> Готово</span>
-                  ) : q.completed ? (
-                    <button type="button" className="btn-milky" style={{ minHeight: 36, padding: "0 12px", fontSize: 12 }} onClick={() => handleClaimQuest(q.id)}>
-                      Забрать
-                    </button>
-                  ) : (
-                    <span className="pill tabular">{q.progress}/{q.targetCount}</span>
-                  )}
-                </div>
-                <div style={{ marginTop: 8, fontSize: 11, color: "var(--gold)", fontWeight: 700 }}>
-                  +{q.rewardXp} XP · +{q.rewardCoins} CX
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+        {tab === "quests" && <QuestList quests={quests} onClaim={handleClaimQuest} claimingId={claiming} showScope />}
 
         {/* COLLECTION & COSMETICS */}
         {tab === "collection" && (
@@ -415,7 +369,7 @@ export function ProfilePage() {
 
         {/* SETTINGS */}
         {tab === "settings" && (
-          <div className="col" style={{ gap: 12 }}>
+          <div className="col artist-settings" style={{ gap: 12 }}>
             <div className="cosmic-card-chamfer" style={{ padding: 16 }}>
               <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 10 }}>Публичный профиль</div>
               <div className="col" style={{ gap: 8 }}>
@@ -460,7 +414,7 @@ export function ProfilePage() {
                 ))}
               </div>
               <label className="row-between" style={{ fontSize: 13, cursor: "pointer", marginBottom: 10 }}>
-                <span>Меньше эффектов (reduced motion)</span>
+                <span>Меньше анимации</span>
                 <input type="checkbox" className="toggle-switch" checked={reducedMotion} onChange={toggleReducedMotion} />
               </label>
               <button type="button" className="btn-ghost" style={{ width: "100%" }} onClick={() => setShowOnboarding(true)}>
@@ -499,21 +453,19 @@ export function ProfilePage() {
 
         {/* ISOLATED STAFF CONTROL CENTER (ONLY FOR ADMIN / HOST / JUDGE) */}
         {isStaff && (
-          <section className="liquid-glass--chrome" style={{ padding: 16, borderRadius: 22 }}>
+          <section className="staff-panel">
             <div className="pill pill--gold" style={{ marginBottom: 8 }}>
               <IconShield size={12} /> ЦЕНТР УПРАВЛЕНИЯ
             </div>
-            <div style={{ fontSize: 13, color: "var(--text-secondary)", marginBottom: 10 }}>
-              Доступно только твоей роли ({user.role}).
-            </div>
+
             <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
               {(user.role === "admin" || user.role === "host") && (
                 <>
                   <Link to="/admin" className="btn-milky" style={{ flex: 1, minHeight: 40, fontSize: 13 }}>
-                    <IconSliders size={15} /> Админ-панель
+                    <IconSliders size={15} /> Админка
                   </Link>
                   <Link to="/host" className="btn-ghost" style={{ flex: 1, minHeight: 40, fontSize: 13 }}>
-                    <IconBroadcast size={15} /> LIVE STUDIO
+                    <IconBroadcast size={15} /> Эфир
                   </Link>
                 </>
               )}

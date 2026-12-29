@@ -148,7 +148,7 @@ export function CommunityPage() {
     <AppShell title="Сообщество">
       <div className="col" style={{ gap: 14 }}>
         {/* Tabs */}
-        <div className="no-scrollbar" style={{ display: "flex", gap: 6, overflowX: "auto" }}>
+        <div className="artist-tabs no-scrollbar">
           {(
             [
               { id: "feed", label: "Лента" },
@@ -160,8 +160,7 @@ export function CommunityPage() {
             <button
               key={t.id}
               type="button"
-              className={`pill ${tab === t.id ? "pill--a" : ""}`}
-              style={{ height: 34, padding: "0 14px", fontSize: 12.5, flexShrink: 0 }}
+              aria-pressed={tab === t.id}
               onClick={() => setActiveTab(t.id)}
             >
               {t.label}
@@ -173,8 +172,11 @@ export function CommunityPage() {
         {tab === "feed" && (
           <div className="col" style={{ gap: 9 }}>
             {feed.length === 0 ? (
-              <div className="cosmic-card-chamfer" style={{ padding: 24, textAlign: "center", color: "var(--text-secondary)", fontSize: 13.5 }}>
-                Лента оживёт после первых баттлов, побед и новых рангов в сезоне.
+              <div className="arena-empty">
+                <img src="/art/medallion-submit.webp" width="134" height="134" alt="" />
+                <div>Пока тихо</div>
+                <p>Здесь появятся первые дуэли и победы.</p>
+                <button type="button" className="arena-action" onClick={() => setActiveTab("artists")}>Найти артиста</button>
               </div>
             ) : (
               feed.map((item) => (

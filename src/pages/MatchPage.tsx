@@ -296,7 +296,7 @@ export function MatchPage() {
                       ? side === "A" ? "1.5px solid var(--accent-a)" : "1.5px solid var(--accent-b)"
                       : "1px solid rgba(255,255,255,0.12)",
                     background: active
-                      ? side === "A" ? "rgba(146,61,255,0.28)" : "rgba(106,223,255,0.22)"
+                      ? side === "A" ? "var(--accent-a-soft)" : "var(--accent-b-soft)"
                       : "rgba(255,255,255,0.04)",
                     textAlign: "left",
                   }}
@@ -457,12 +457,12 @@ export function MatchPage() {
               <motion.div
                 animate={{ width: `${pctA}%` }}
                 transition={{ duration: 0.45 }}
-                style={{ background: "linear-gradient(90deg, #923DFF, #C18AFF)" }}
+                style={{ background: "linear-gradient(90deg, var(--glow), var(--orb))" }}
               />
               <motion.div
                 animate={{ width: `${pctB}%` }}
                 transition={{ duration: 0.45 }}
-                style={{ background: "linear-gradient(90deg, #3FC7EE, #6ADFFF)" }}
+                style={{ background: "linear-gradient(90deg, var(--ice), var(--tint))" }}
               />
             </div>
           </section>
