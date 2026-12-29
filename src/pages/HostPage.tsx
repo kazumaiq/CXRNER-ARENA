@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   MATCH_STATUS_LABELS,
   SUBMISSION_STATUS_LABELS,
@@ -7,7 +7,7 @@ import {
   type SubmissionDTO,
 } from "../../shared/types";
 import { AppShell } from "../components/AppShell";
-import { IconBroadcast, IconPause, IconPlay, IconQr } from "../components/Icons";
+import { IconBroadcast, IconPause, IconPlay, IconQr, IconShield } from "../components/Icons";
 import { QrCode } from "../components/QrCode";
 import { apiFetch } from "../lib/api";
 import { useApp } from "../lib/appContext";
@@ -69,10 +69,17 @@ export function HostPage() {
   const [pairB, setPairB] = useState("");
   const [tick, setTick] = useState(0);
 
+  const [searchParams] = useSearchParams();
+  const requestedEvent = searchParams.get("event");
+
   useEffect(() => {
+    if (requestedEvent) {
+      setEventId(requestedEvent);
+      return;
+    }
     const t = events.find((e) => e.mode === "tournament");
     if (t) setEventId(t.id);
-  }, [events]);
+  }, [events, requestedEvent]);
 
   const { snapshot, serverOffsetMs, applyLocalSnapshot, refresh } = useLiveRoom({
     eventId,
@@ -172,6 +179,13 @@ export function HostPage() {
       isLive={!rehearsal && snapshot?.status === "voting"}
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <div className="row-between" style={{ gap: 8 }}>
+          <Link to="/admin" className="pill pill--a" style={{ height: 30, padding: "0 12px" }}>
+            <IconShield size={13} />
+            <span>← Админ-панель</span>
+          </Link>
+          <span style={{ fontSize: 11, color: "var(--text-muted)", fontWeight: 700 }}>{eventId}</span>
+        </div>
         {/* Rehearsal mode banner & switch */}
         <div
           className="glass-panel"

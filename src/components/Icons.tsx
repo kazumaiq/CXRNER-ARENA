@@ -185,3 +185,61 @@ export const IconTrophy = (p: IconProps) => (
     <path d="M12 13v4M9 20h6M10 17h4" />
   </Base>
 );
+
+export const IconShield = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M12 3 5 6v6c0 4.5 3 8 7 9 4-1 7-4.5 7-9V6l-7-3Z" />
+    <path d="m9.5 12 1.8 1.8 3.5-3.6" />
+  </Base>
+);
+
+export const IconUsers = (p: IconProps) => (
+  <Base {...p}>
+    <circle cx="9" cy="8.5" r="3" />
+    <path d="M3.5 19a5.5 5.5 0 0 1 11 0" />
+    <circle cx="16.5" cy="9.5" r="2.3" />
+    <path d="M15.5 14.5a4.5 4.5 0 0 1 5 4.5" />
+  </Base>
+);
+
+export const IconPlus = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M12 5v14M5 12h14" />
+  </Base>
+);
+
+export const IconTrash = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M4 7h16M9 7V4h6v3M6.5 7l1 12.5a1.5 1.5 0 0 0 1.5 1.5h6a1.5 1.5 0 0 0 1.5-1.5L17.5 7" />
+    <path d="M10 11v6M14 11v6" />
+  </Base>
+);
+
+export const IconSearch = (p: IconProps) => (
+  <Base {...p}>
+    <circle cx="11" cy="11" r="6.5" />
+    <path d="m16 16 4 4" />
+  </Base>
+);
+
+export const IconFlag = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M5 21V4" />
+    <path d="M5 5h11l-1.8 3.8L16 12.5H5" />
+  </Base>
+);
+
+export const IconEdit = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17v3Z" />
+    <path d="m13.5 7.5 3 3" />
+  </Base>
+);
+
+export const IconExternal = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M14 4h6v6M20 4l-9 9" />
+    <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+  </Base>
+);
+

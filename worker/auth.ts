@@ -53,6 +53,7 @@ export function mapUserRow(row: UserRow, isDevSession: boolean): AuthUser {
     genres,
     rolesList,
     bio: row.bio,
+    contactHandle: row.contact_handle ?? null,
     notifySubmission: row.notify_submission === 1,
     notifyMatchStart: row.notify_match_start === 1,
     notifyMatchResult: row.notify_match_result === 1,

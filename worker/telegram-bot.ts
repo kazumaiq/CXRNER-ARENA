@@ -123,6 +123,13 @@ export async function handleTelegramWebhook(request: Request, env: Env): Promise
         inline_keyboard: [[{ text: "Открыть настройки", web_app: { url: `${baseUrl}/profile` } }]],
       },
     });
+  } else if (chatId && text.startsWith("/id")) {
+    const senderId = update.message?.from?.id ?? chatId;
+    await callTelegramApi(env, "sendMessage", {
+      chat_id: chatId,
+      text: `Твой Telegram ID: \`${senderId}\``,
+      parse_mode: "Markdown",
+    });
   }
 
   return Response.json({ ok: true, processed: true });

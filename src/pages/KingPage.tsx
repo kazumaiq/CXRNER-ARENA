@@ -20,6 +20,7 @@ interface KingData {
     currentMatchId: string | null;
     nextDefenseAt: string | null;
     sinceAt?: string | null;
+    championUserId?: string | null;
   } | null;
   history: Array<{
     id: string;
@@ -30,6 +31,7 @@ interface KingData {
   }>;
   queue: Array<{
     id: string;
+    user_id?: string | null;
     artist_name: string;
     genre: string;
     track1_title: string;
@@ -162,7 +164,13 @@ export function KingPage() {
                       className="chrome-text"
                       style={{ margin: 0, fontSize: 32, fontWeight: 800, letterSpacing: "-0.035em", lineHeight: 1.05 }}
                     >
-                      {throne.championName}
+                      {throne.championUserId ? (
+                        <Link to={`/u/${throne.championUserId}`} style={{ color: "inherit" }}>
+                          {throne.championName}
+                        </Link>
+                      ) : (
+                        throne.championName
+                      )}
                     </h1>
                     <div style={{ fontSize: 13.5, fontWeight: 600, color: "var(--text-secondary)", marginTop: 4 }}>
                       {throne.championTrack}
@@ -268,7 +276,13 @@ export function KingPage() {
                         {i + 1}
                       </span>
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <div className="truncate" style={{ fontSize: 14, fontWeight: 700 }}>{q.artist_name}</div>
+                        {q.user_id ? (
+                          <Link to={`/u/${q.user_id}`} className="truncate" style={{ display: "block", fontSize: 14, fontWeight: 700, color: "var(--text-primary)" }}>
+                            {q.artist_name}
+                          </Link>
+                        ) : (
+                          <div className="truncate" style={{ fontSize: 14, fontWeight: 700 }}>{q.artist_name}</div>
+                        )}
                         <div className="truncate" style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
                           {q.track1_title}
                         </div>

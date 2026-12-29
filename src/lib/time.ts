@@ -36,3 +36,24 @@ export function formatCountdown(targetIso: string | null | undefined, serverOffs
   const remSec = Math.max(0, Math.floor((targetMs - (Date.now() + serverOffsetMs)) / 1000));
   return formatMMSS(remSec);
 }
+
+/** Converts UTC ISO timestamp to YYYY-MM-DDTHH:mm in Asia/Bishkek (UTC+6). */
+export function utcIsoToBishkekInput(utcIso: string | null | undefined): string {
+  if (!utcIso) return "";
+  const ms = Date.parse(utcIso);
+  if (Number.isNaN(ms)) return "";
+  const bishkek = new Date(ms + 6 * 3600_000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${bishkek.getUTCFullYear()}-${pad(bishkek.getUTCMonth() + 1)}-${pad(bishkek.getUTCDate())}T${pad(bishkek.getUTCHours())}:${pad(bishkek.getUTCMinutes())}`;
+}
+
+/** Converts YYYY-MM-DDTHH:mm entered in Asia/Bishkek (UTC+6) to UTC ISO string. */
+export function bishkekInputToUtcIso(val: string): string | null {
+  const trimmed = val.trim();
+  if (!trimmed) return null;
+  const isoCandidate = `${trimmed}:00+06:00`;
+  const d = new Date(isoCandidate);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString();
+}
+

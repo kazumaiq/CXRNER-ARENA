@@ -9,6 +9,7 @@ import {
   IconChevronRight,
   IconCrown,
   IconPlay,
+  IconShield,
   IconSpark,
   IconTrophy,
   IconUpload,
@@ -274,16 +275,22 @@ export function HomePage() {
   return (
     <AppShell isLive={heroIsLive}>
       <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-        {/* Compact Host shortcut row (only for host/admin) */}
+        {/* Compact Host/Admin shortcut row (only for host/admin) */}
         {isHost && (
-          <div className="row-between" style={{ marginBottom: -8 }}>
-            <span style={{ fontSize: 11.5, color: "var(--text-muted)", fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase" }}>
-              Режим ведущего
+          <div className="row-between" style={{ marginBottom: -8, gap: 8, flexWrap: "wrap" }}>
+            <span style={{ fontSize: 11, color: "var(--text-muted)", fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase" }}>
+              Управление
             </span>
-            <Link to="/host" className="pill pill--warn" style={{ height: 30, padding: "0 12px" }}>
-              <IconBroadcast size={14} />
-              <span>Пульт эфира</span>
-            </Link>
+            <div className="row" style={{ gap: 6 }}>
+              <Link to="/admin" className="pill pill--a" style={{ height: 30, padding: "0 11px" }}>
+                <IconShield size={13} />
+                <span>Админ-панель</span>
+              </Link>
+              <Link to="/host" className="pill pill--warn" style={{ height: 30, padding: "0 11px" }}>
+                <IconBroadcast size={13} />
+                <span>Пульт эфира</span>
+              </Link>
+            </div>
           </div>
         )}
 
@@ -866,7 +873,7 @@ export function HomePage() {
               {artists.map((a, idx) => (
                 <Link
                   key={a.id}
-                  to="/ranking"
+                  to={`/u/${a.id}`}
                   className="liquid-glass"
                   style={{
                     flex: "0 0 112px",

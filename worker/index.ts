@@ -1105,13 +1105,20 @@ app.get("/api/king/:eventId", async (c) => {
     eventId = latest?.id || "evt_king_arena";
   }
   const throne = await c.env.DB.prepare("SELECT * FROM king_throne WHERE event_id = ?").bind(eventId).first<Record<string, unknown>>();
+  let championUserId: string | null = null;
+  if (throne?.champion_sub_id) {
+    const champSub = await c.env.DB.prepare("SELECT user_id FROM submissions WHERE id = ?")
+      .bind(String(throne.champion_sub_id))
+      .first<{ user_id: string }>();
+    championUserId = champSub?.user_id ?? null;
+  }
   const history = await c.env.DB.prepare(
     "SELECT * FROM king_history WHERE event_id = ? ORDER BY created_at DESC LIMIT 20"
   )
     .bind(eventId)
     .all();
   const challengers = await c.env.DB.prepare(
-    `SELECT s.id, s.artist_name, s.genre, s.track1_title
+    `SELECT s.id, s.user_id, s.artist_name, s.genre, s.track1_title
      FROM submissions s WHERE s.event_id IN (?, 'evt_demo_2027') AND s.status = 'accepted' LIMIT 6`
   )
     .bind(eventId)
@@ -1122,6 +1129,7 @@ app.get("/api/king/:eventId", async (c) => {
       ? {
           championName: throne.champion_name,
           championTrack: throne.champion_track,
+          championUserId,
           coverUrl: throne.champion_cover_key
             ? `/media/cover/${String(throne.champion_cover_key).replace(/^covers\//, "")}`
             : null,
@@ -1147,8 +1155,10 @@ app.get("/api/results/recent", async (c) => {
        m.winner_side,
        m.score_json,
        m.published_at,
+       sa.user_id AS user_id_a,
        sa.artist_name AS artist_a,
        sa.cover_key AS cover_a,
+       sb.user_id AS user_id_b,
        sb.artist_name AS artist_b,
        sb.cover_key AS cover_b
      FROM matches m
@@ -1167,8 +1177,10 @@ app.get("/api/results/recent", async (c) => {
     winner_side: "A" | "B" | "TIE" | null;
     score_json: string | null;
     published_at: string | null;
+    user_id_a: string | null;
     artist_a: string | null;
     cover_a: string | null;
+    user_id_b: string | null;
     artist_b: string | null;
     cover_b: string | null;
   }>();
@@ -1194,6 +1206,8 @@ app.get("/api/results/recent", async (c) => {
       winnerSide: r.winner_side,
       scoreA,
       scoreB,
+      userIdA: r.user_id_a,
+      userIdB: r.user_id_b,
       artistA: r.artist_a || "Сторона A",
       artistB: r.artist_b || "Сторона B",
       coverA: r.cover_a ? `/media/cover/${String(r.cover_a).replace(/^covers\//, "")}` : null,
@@ -1209,7 +1223,7 @@ app.get("/api/ranking", async (c) => {
   const rows = await c.env.DB.prepare(
     `SELECT id, display_name, username, role, avatar_url, xp, wins, coins, genres_json, roles_json, collab_open, bio
      FROM users
-     WHERE role IN ('artist','listener','judge')
+     WHERE role IN ('artist','listener','judge','host','admin')
      ORDER BY wins DESC, xp DESC LIMIT 30`
   ).all<UserRow>();
   const winTop = rows.results.map((u) => ({
@@ -1483,6 +1497,10 @@ app.post("/api/profile/settings", async (c) => {
       reducedMotion: z.boolean().optional(),
       collabOpen: z.boolean().optional(),
       bio: z.string().max(240).optional(),
+      displayName: z.string().trim().min(2).max(40).optional(),
+      genres: z.array(z.string().trim().min(1).max(32)).max(8).optional(),
+      roles: z.array(z.string().trim().min(1).max(32)).max(8).optional(),
+      contactHandle: z.string().trim().max(64).nullable().optional(),
     })
     .safeParse(await c.req.json().catch(() => null));
   if (!body.success) return c.json({ error: "invalid_payload" }, 400);
@@ -1494,6 +1512,10 @@ app.post("/api/profile/settings", async (c) => {
        reduced_motion = COALESCE(?, reduced_motion),
        collab_open = COALESCE(?, collab_open),
        bio = COALESCE(?, bio),
+       display_name = COALESCE(?, display_name),
+       genres_json = COALESCE(?, genres_json),
+       roles_json = COALESCE(?, roles_json),
+       contact_handle = CASE WHEN ? = 1 THEN ? ELSE contact_handle END,
        updated_at = ?
      WHERE id = ?`
   )
@@ -1504,12 +1526,797 @@ app.post("/api/profile/settings", async (c) => {
       body.data.reducedMotion === undefined ? null : body.data.reducedMotion ? 1 : 0,
       body.data.collabOpen === undefined ? null : body.data.collabOpen ? 1 : 0,
       body.data.bio ?? null,
+      body.data.displayName ?? null,
+      body.data.genres ? JSON.stringify(body.data.genres) : null,
+      body.data.roles ? JSON.stringify(body.data.roles) : null,
+      body.data.contactHandle !== undefined ? 1 : 0,
+      body.data.contactHandle ?? null,
       nowUtcIso(),
       user.id
     )
     .run();
   const row = await c.env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(user.id).first<UserRow>();
   return c.json({ user: row ? mapUserRow(row, user.isDevSession) : user });
+});
+
+// ---------------------------------------------------------------------------
+// Public Community Directory & User Profiles (strictly no telegram_id leak)
+// ---------------------------------------------------------------------------
+app.get("/api/users", async (c) => {
+  const q = (c.req.query("q") || "").trim().toLowerCase();
+  const filter = c.req.query("filter") || "all";
+
+  const where: string[] = [];
+  const params: unknown[] = [];
+
+  if (filter === "artists") {
+    where.push(`role = 'artist'`);
+  } else if (filter === "collab") {
+    where.push(`collab_open = 1`);
+  }
+  if (q) {
+    const like = `%${q}%`;
+    where.push(`(LOWER(display_name) LIKE ? OR LOWER(COALESCE(username, '')) LIKE ?)`);
+    params.push(like, like);
+  }
+
+  const sql = `SELECT id, display_name, username, role, avatar_url, bio, genres_json, roles_json, collab_open, xp, wins
+               FROM users
+               ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+               ORDER BY wins DESC, xp DESC
+               LIMIT 60`;
+
+  const rows = await c.env.DB.prepare(sql).bind(...params).all<UserRow>();
+  const users = rows.results.map((u) => {
+    let genres: string[] = [];
+    let roles: string[] = [];
+    try { genres = JSON.parse(u.genres_json || "[]") as string[]; } catch { genres = []; }
+    try { roles = JSON.parse(u.roles_json || "[]") as string[]; } catch { roles = []; }
+    return {
+      id: u.id,
+      displayName: u.display_name,
+      username: u.username,
+      role: u.role,
+      avatarUrl: u.avatar_url,
+      bio: u.bio,
+      genres,
+      roles,
+      collabOpen: u.collab_open === 1,
+      wins: u.wins,
+      xp: u.xp,
+      rank: computeRank(u.xp),
+    };
+  });
+  return c.json({ users });
+});
+
+app.get("/api/users/:userId", async (c) => {
+  const targetId = c.req.param("userId");
+  const viewer = c.get("user");
+  const isAdmin = Boolean(viewer && isHostOrAdmin(viewer.role));
+
+  const target = await c.env.DB.prepare("SELECT * FROM users WHERE id = ?")
+    .bind(targetId)
+    .first<UserRow & { created_at: string }>();
+  if (!target) {
+    return c.json({ error: "user_not_found", message: "Пользователь не найден" }, 404);
+  }
+
+  const isMe = Boolean(viewer && viewer.id === target.id);
+  let collabStatus: string | null = null;
+  let incomingRequestId: string | null = null;
+
+  if (viewer && !isMe) {
+    const reqRow = await c.env.DB.prepare(
+      `SELECT id, from_user_id, to_user_id, status
+       FROM collab_requests
+       WHERE (from_user_id = ? AND to_user_id = ?) OR (from_user_id = ? AND to_user_id = ?)
+       ORDER BY updated_at DESC LIMIT 1`
+    )
+      .bind(viewer.id, target.id, target.id, viewer.id)
+      .first<{ id: string; from_user_id: string; to_user_id: string; status: string }>();
+    if (reqRow) {
+      collabStatus = reqRow.status;
+      if (reqRow.to_user_id === viewer.id && reqRow.status === "pending") {
+        incomingRequestId = reqRow.id;
+      }
+    }
+  }
+
+  const [achievements, subCountRow, revealedRows] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT a.id, a.title, a.description, a.icon_key, ua.earned_at
+       FROM user_achievements ua JOIN achievements a ON a.id = ua.achievement_id
+       WHERE ua.user_id = ? ORDER BY ua.earned_at DESC`
+    )
+      .bind(target.id)
+      .all(),
+    c.env.DB.prepare(
+      `SELECT COUNT(*) AS cnt FROM submissions WHERE user_id = ? AND status = 'accepted'`
+    )
+      .bind(target.id)
+      .first<{ cnt: number }>(),
+    // Strictly revealed matches only (never leak pre-reveal participation)
+    c.env.DB.prepare(
+      `SELECT
+         m.id AS match_id,
+         m.event_id,
+         e.title AS event_title,
+         m.round_label,
+         m.pair_number,
+         m.winner_side,
+         m.score_json,
+         m.published_at,
+         sa.user_id AS user_id_a,
+         sa.artist_name AS artist_a,
+         sb.user_id AS user_id_b,
+         sb.artist_name AS artist_b
+       FROM matches m
+       JOIN events e ON e.id = m.event_id
+       LEFT JOIN submissions sa ON sa.id = m.sub_a_id
+       LEFT JOIN submissions sb ON sb.id = m.sub_b_id
+       WHERE m.status = 'revealed' AND (sa.user_id = ? OR sb.user_id = ?)
+       ORDER BY COALESCE(m.published_at, m.updated_at) DESC
+       LIMIT 10`
+    )
+      .bind(target.id, target.id)
+      .all<{
+        match_id: string;
+        event_id: string;
+        event_title: string;
+        round_label: string;
+        pair_number: number;
+        winner_side: "A" | "B" | "TIE" | null;
+        score_json: string | null;
+        published_at: string | null;
+        user_id_a: string | null;
+        artist_a: string | null;
+        user_id_b: string | null;
+        artist_b: string | null;
+      }>(),
+  ]);
+
+  let genres: string[] = [];
+  let roles: string[] = [];
+  try { genres = JSON.parse(target.genres_json || "[]") as string[]; } catch { genres = []; }
+  try { roles = JSON.parse(target.roles_json || "[]") as string[]; } catch { roles = []; }
+
+  const recentMatches = revealedRows.results.map((r) => {
+    let scoreA: number | null = null;
+    let scoreB: number | null = null;
+    if (r.score_json) {
+      try {
+        const parsed = JSON.parse(r.score_json) as { totalA?: number; totalB?: number };
+        if (typeof parsed.totalA === "number") scoreA = parsed.totalA;
+        if (typeof parsed.totalB === "number") scoreB = parsed.totalB;
+      } catch {
+        // leave null
+      }
+    }
+    const userSide: "A" | "B" = r.user_id_a === target.id ? "A" : "B";
+    return {
+      matchId: r.match_id,
+      eventId: r.event_id,
+      eventTitle: r.event_title,
+      roundLabel: r.round_label,
+      pairNumber: r.pair_number,
+      artistA: r.artist_a || "Сторона A",
+      artistB: r.artist_b || "Сторона B",
+      winnerSide: r.winner_side,
+      scoreA,
+      scoreB,
+      userSide,
+      won: r.winner_side === userSide,
+      publishedAt: r.published_at,
+    };
+  });
+
+  const contactVisible = isMe || collabStatus === "accepted" || isAdmin;
+
+  return c.json({
+    profile: {
+      id: target.id,
+      displayName: target.display_name,
+      username: target.username,
+      role: target.role,
+      avatarUrl: target.avatar_url,
+      bio: target.bio,
+      genres,
+      roles,
+      collabOpen: target.collab_open === 1,
+      xp: target.xp,
+      wins: target.wins,
+      rank: computeRank(target.xp),
+      createdAt: target.created_at,
+      isMe,
+      contactHandle: contactVisible ? target.contact_handle : null,
+      collabStatus,
+      incomingRequestId,
+      submissionsCount: subCountRow?.cnt ?? 0,
+    },
+    achievements: achievements.results,
+    recentMatches,
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Admin Panel APIs (strictly host/admin RBAC enforced server-side)
+// ---------------------------------------------------------------------------
+async function logAdminAudit(
+  env: Env,
+  actor: AuthUser,
+  action: string,
+  eventId: string | null,
+  reason: string | null,
+  payload: Record<string, unknown> = {}
+) {
+  await env.DB.prepare(
+    `INSERT INTO audit_logs (id, event_id, match_id, actor_user_id, actor_name, action, reason, payload_json, created_at)
+     VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(newId("aud"), eventId, actor.id, actor.displayName, action, reason, JSON.stringify(payload), nowUtcIso())
+    .run();
+}
+
+app.get("/api/admin/overview", async (c) => {
+  const user = c.get("user");
+  if (!user || !isHostOrAdmin(user.role)) return c.json({ error: "forbidden" }, 403);
+
+  const [
+    usersCnt,
+    artistsCnt,
+    eventsCnt,
+    liveCnt,
+    pendingSubsCnt,
+    votesCnt,
+    redemptionsCnt,
+    reportsCnt,
+    recentAudit,
+    recentReports,
+  ] = await Promise.all([
+    c.env.DB.prepare("SELECT COUNT(*) AS cnt FROM users").first<{ cnt: number }>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'artist'").first<{ cnt: number }>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS cnt FROM events").first<{ cnt: number }>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS cnt FROM events WHERE status = 'live'").first<{ cnt: number }>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS cnt FROM submissions WHERE status IN ('submitted','reviewing')").first<{ cnt: number }>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS cnt FROM match_votes").first<{ cnt: number }>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS cnt FROM drop_redemptions WHERE status IN ('requested','in_progress')").first<{ cnt: number }>(),
+    c.env.DB.prepare("SELECT COUNT(*) AS cnt FROM user_blocks_reports WHERE kind = 'report'").first<{ cnt: number }>(),
+    c.env.DB.prepare("SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 20").all(),
+    c.env.DB.prepare(
+      `SELECT r.id, r.kind, r.reason, r.created_at, a.display_name AS actor_name, t.display_name AS target_name, t.id AS target_id
+       FROM user_blocks_reports r
+       JOIN users a ON a.id = r.actor_user_id
+       JOIN users t ON t.id = r.target_user_id
+       ORDER BY r.created_at DESC LIMIT 15`
+    ).all(),
+  ]);
+
+  return c.json({
+    counts: {
+      users: usersCnt?.cnt ?? 0,
+      artists: artistsCnt?.cnt ?? 0,
+      events: eventsCnt?.cnt ?? 0,
+      liveEvents: liveCnt?.cnt ?? 0,
+      pendingSubmissions: pendingSubsCnt?.cnt ?? 0,
+      totalVotes: votesCnt?.cnt ?? 0,
+      openRedemptions: redemptionsCnt?.cnt ?? 0,
+      reports: reportsCnt?.cnt ?? 0,
+    },
+    recentAudit: recentAudit.results,
+    recentReports: recentReports.results,
+  });
+});
+
+app.get("/api/admin/events", async (c) => {
+  const user = c.get("user");
+  if (!user || !isHostOrAdmin(user.role)) return c.json({ error: "forbidden" }, 403);
+
+  const rows = await c.env.DB.prepare(
+    `SELECT e.*,
+       (SELECT COUNT(*) FROM submissions s WHERE s.event_id = e.id) AS submissions_count,
+       (SELECT COUNT(*) FROM submissions s WHERE s.event_id = e.id AND s.status = 'accepted') AS accepted_count,
+       (SELECT COUNT(*) FROM matches m WHERE m.event_id = e.id) AS matches_count
+     FROM events e
+     ORDER BY e.created_at DESC`
+  ).all<Record<string, unknown>>();
+
+  return c.json({
+    events: rows.results.map((r) => ({
+      id: String(r.id),
+      slug: String(r.slug),
+      title: String(r.title),
+      subtitle: String(r.subtitle || ""),
+      mode: String(r.mode),
+      status: String(r.status),
+      startsAt: (r.starts_at as string | null) ?? null,
+      submissionsDeadlineAt: (r.submissions_deadline_at as string | null) ?? null,
+      maxSlots: Number(r.max_slots ?? 8),
+      listenThresholdSec: Number(r.listen_threshold_sec ?? 10),
+      publicLivePercentages: Number(r.public_live_percentages ?? 0) === 1,
+      activeMatchId: (r.active_match_id as string | null) ?? null,
+      theme: (r.theme as string | null) ?? null,
+      prize: (r.prize as string | null) ?? null,
+      rules: (r.rules as string | null) ?? null,
+      submissionsCount: Number(r.submissions_count ?? 0),
+      acceptedCount: Number(r.accepted_count ?? 0),
+      matchesCount: Number(r.matches_count ?? 0),
+      createdAt: String(r.created_at),
+    })),
+  });
+});
+
+app.post("/api/admin/events", async (c) => {
+  const user = c.get("user");
+  if (!user || !isHostOrAdmin(user.role)) return c.json({ error: "forbidden" }, 403);
+
+  const body = z
+    .object({
+      title: z.string().trim().min(2).max(80),
+      subtitle: z.string().trim().max(120).default(""),
+      mode: z.enum(["tournament", "blind_listening", "king_of_arena", "producer_challenge"]),
+      status: z.enum(["draft", "submissions_open", "upcoming", "live", "ended"]).default("submissions_open"),
+      startsAt: z.string().nullable().optional(),
+      submissionsDeadlineAt: z.string().nullable().optional(),
+      maxSlots: z.number().int().min(2).max(64).default(8),
+      listenThresholdSec: z.number().int().min(3).max(60).default(10),
+      publicLivePercentages: z.boolean().default(false),
+      theme: z.string().trim().max(160).nullable().optional(),
+      prize: z.string().trim().max(160).nullable().optional(),
+      rules: z.string().trim().max(800).nullable().optional(),
+      stages: z.array(z.string()).optional(),
+    })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!body.success) return c.json({ error: "invalid_payload", message: "Проверьте поля события" }, 400);
+
+  const id = newId("evt");
+  const slugBase = body.data.title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32) || body.data.mode;
+  const slug = `${slugBase}-${id.slice(-6)}`;
+  const now = nowUtcIso();
+  const stagesJson = JSON.stringify(
+    body.data.stages && body.data.stages.length > 0
+      ? body.data.stages
+      : ["blind_listening", "technical_review", "second_demo", "final"]
+  );
+
+  await c.env.DB.prepare(
+    `INSERT INTO events (
+       id, slug, title, subtitle, mode, status, starts_at, submissions_deadline_at,
+       max_slots, stages_json, listen_threshold_sec, public_live_percentages,
+       theme, prize, rules, is_seed, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
+  )
+    .bind(
+      id,
+      slug,
+      body.data.title,
+      body.data.subtitle,
+      body.data.mode,
+      body.data.status,
+      body.data.startsAt ?? null,
+      body.data.submissionsDeadlineAt ?? null,
+      body.data.maxSlots,
+      stagesJson,
+      body.data.listenThresholdSec,
+      body.data.publicLivePercentages ? 1 : 0,
+      body.data.theme ?? null,
+      body.data.prize ?? null,
+      body.data.rules ?? null,
+      now,
+      now
+    )
+    .run();
+
+  await logAdminAudit(c.env, user, "event_created", id, body.data.title, { mode: body.data.mode, status: body.data.status });
+  return c.json({ ok: true, id, slug });
+});
+
+app.patch("/api/admin/events/:eventId", async (c) => {
+  const user = c.get("user");
+  if (!user || !isHostOrAdmin(user.role)) return c.json({ error: "forbidden" }, 403);
+  const eventId = c.req.param("eventId");
+
+  const body = z
+    .object({
+      title: z.string().trim().min(2).max(80).optional(),
+      subtitle: z.string().trim().max(120).optional(),
+      status: z.enum(["draft", "submissions_open", "upcoming", "live", "ended"]).optional(),
+      startsAt: z.string().nullable().optional(),
+      submissionsDeadlineAt: z.string().nullable().optional(),
+      maxSlots: z.number().int().min(2).max(64).optional(),
+      listenThresholdSec: z.number().int().min(3).max(60).optional(),
+      publicLivePercentages: z.boolean().optional(),
+      activeMatchId: z.string().nullable().optional(),
+      theme: z.string().trim().max(160).nullable().optional(),
+      prize: z.string().trim().max(160).nullable().optional(),
+      rules: z.string().trim().max(800).nullable().optional(),
+    })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!body.success) return c.json({ error: "invalid_payload" }, 400);
+
+  await c.env.DB.prepare(
+    `UPDATE events SET
+       title = COALESCE(?, title),
+       subtitle = COALESCE(?, subtitle),
+       status = COALESCE(?, status),
+       starts_at = CASE WHEN ? = 1 THEN ? ELSE starts_at END,
+       submissions_deadline_at = CASE WHEN ? = 1 THEN ? ELSE submissions_deadline_at END,
+       max_slots = COALESCE(?, max_slots),
+       listen_threshold_sec = COALESCE(?, listen_threshold_sec),
+       public_live_percentages = COALESCE(?, public_live_percentages),
+       active_match_id = CASE WHEN ? = 1 THEN ? ELSE active_match_id END,
+       theme = CASE WHEN ? = 1 THEN ? ELSE theme END,
+       prize = CASE WHEN ? = 1 THEN ? ELSE prize END,
+       rules = CASE WHEN ? = 1 THEN ? ELSE rules END,
+       updated_at = ?
+     WHERE id = ?`
+  )
+    .bind(
+      body.data.title ?? null,
+      body.data.subtitle ?? null,
+      body.data.status ?? null,
+      body.data.startsAt !== undefined ? 1 : 0,
+      body.data.startsAt ?? null,
+      body.data.submissionsDeadlineAt !== undefined ? 1 : 0,
+      body.data.submissionsDeadlineAt ?? null,
+      body.data.maxSlots ?? null,
+      body.data.listenThresholdSec ?? null,
+      body.data.publicLivePercentages === undefined ? null : body.data.publicLivePercentages ? 1 : 0,
+      body.data.activeMatchId !== undefined ? 1 : 0,
+      body.data.activeMatchId ?? null,
+      body.data.theme !== undefined ? 1 : 0,
+      body.data.theme ?? null,
+      body.data.prize !== undefined ? 1 : 0,
+      body.data.prize ?? null,
+      body.data.rules !== undefined ? 1 : 0,
+      body.data.rules ?? null,
+      nowUtcIso(),
+      eventId
+    )
+    .run();
+
+  await logAdminAudit(c.env, user, "event_updated", eventId, body.data.status ?? "update", body.data);
+  return c.json({ ok: true });
+});
+
+app.delete("/api/admin/events/:eventId", async (c) => {
+  const user = c.get("user");
+  if (!user || !isHostOrAdmin(user.role)) return c.json({ error: "forbidden" }, 403);
+  const eventId = c.req.param("eventId");
+  await c.env.DB.prepare("DELETE FROM events WHERE id = ?").bind(eventId).run();
+  await logAdminAudit(c.env, user, "event_deleted", eventId, "Удаление события");
+  return c.json({ ok: true });
+});
+
+app.get("/api/admin/users", async (c) => {
+  const user = c.get("user");
+  if (!user || !isHostOrAdmin(user.role)) return c.json({ error: "forbidden" }, 403);
+
+  const q = (c.req.query("q") || "").trim().toLowerCase();
+  const role = c.req.query("role") || "";
+
+  const where: string[] = [];
+  const params: unknown[] = [];
+  if (role && ["listener", "artist", "judge", "host", "admin"].includes(role)) {
+    where.push("u.role = ?");
+    params.push(role);
+  }
+  if (q) {
+    const like = `%${q}%`;
+    where.push("(LOWER(u.display_name) LIKE ? OR LOWER(COALESCE(u.username, '')) LIKE ? OR u.telegram_id LIKE ?)");
+    params.push(like, like, like);
+  }
+
+  const rows = await c.env.DB.prepare(
+    `SELECT u.*,
+       (SELECT COUNT(*) FROM submissions s WHERE s.user_id = u.id) AS submissions_count,
+       (SELECT COUNT(*) FROM match_votes mv WHERE mv.telegram_id = u.telegram_id) AS votes_count
+     FROM users u
+     ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+     ORDER BY u.created_at DESC
+     LIMIT 100`
+  )
+    .bind(...params)
+    .all<UserRow & { submissions_count: number; votes_count: number; created_at: string }>();
+
+  return c.json({
+    users: rows.results.map((u) => ({
+      id: u.id,
+      telegramId: u.telegram_id,
+      displayName: u.display_name,
+      username: u.username,
+      role: u.role,
+      trustedJudgeKey: u.trusted_judge_key,
+      avatarUrl: u.avatar_url,
+      xp: u.xp,
+      wins: u.wins,
+      coins: u.coins,
+      rank: computeRank(u.xp),
+      collabOpen: u.collab_open === 1,
+      submissionsCount: Number(u.submissions_count ?? 0),
+      votesCount: Number(u.votes_count ?? 0),
+      createdAt: u.created_at,
+    })),
+  });
+});
+
+app.patch("/api/admin/users/:userId", async (c) => {
+  const user = c.get("user");
+  if (!user || !isHostOrAdmin(user.role)) return c.json({ error: "forbidden" }, 403);
+  const targetId = c.req.param("userId");
+
+  const body = z
+    .object({
+      role: z.enum(["listener", "artist", "judge", "host", "admin"]).optional(),
+      trustedJudgeKey: z.enum(["kazumaiq", "Rxynor", "Narvent"]).nullable().optional(),
+    })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!body.success) return c.json({ error: "invalid_payload" }, 400);
+
+  if (body.data.trustedJudgeKey) {
+    await c.env.DB.prepare("UPDATE users SET trusted_judge_key = NULL WHERE trusted_judge_key = ? AND id != ?")
+      .bind(body.data.trustedJudgeKey, targetId)
+      .run();
+  }
+
+  await c.env.DB.prepare(
+    `UPDATE users SET
+       role = COALESCE(?, role),
+       trusted_judge_key = CASE WHEN ? = 1 THEN ? ELSE trusted_judge_key END,
+       updated_at = ?
+     WHERE id = ?`
+  )
+    .bind(
+      body.data.role ?? null,
+      body.data.trustedJudgeKey !== undefined ? 1 : 0,
+      body.data.trustedJudgeKey ?? null,
+      nowUtcIso(),
+      targetId
+    )
+    .run();
+
+  await logAdminAudit(c.env, user, "user_role_updated", null, body.data.role ?? "judge_key", {
+    targetId,
+    role: body.data.role,
+    trustedJudgeKey: body.data.trustedJudgeKey,
+  });
+  return c.json({ ok: true });
+});
+
+app.post("/api/admin/users/:userId/grant", async (c) => {
+  const user = c.get("user");
+  if (!user || !isHostOrAdmin(user.role)) return c.json({ error: "forbidden" }, 403);
+  const targetId = c.req.param("userId");
+
+  const body = z
+    .object({
+      xpDelta: z.number().int().min(-10000).max(10000).default(0),
+      coinsDelta: z.number().int().min(-10000).max(10000).default(0),
+      winsDelta: z.number().int().min(-100).max(100).default(0),
+      reason: z.string().trim().min(2).max(120).default("Корректировка админом"),
+    })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!body.success) return c.json({ error: "invalid_payload" }, 400);
+
+  if (body.data.xpDelta !== 0 || body.data.coinsDelta !== 0) {
+    await awardXpAndCoins(c.env, targetId, body.data.xpDelta, body.data.coinsDelta, body.data.reason, `adm:${newId("g")}`);
+  }
+  if (body.data.winsDelta !== 0) {
+    await c.env.DB.prepare("UPDATE users SET wins = MAX(0, wins + ?), updated_at = ? WHERE id = ?")
+      .bind(body.data.winsDelta, nowUtcIso(), targetId)
+      .run();
+  }
+
+  await logAdminAudit(c.env, user, "user_balance_adjusted", null, body.data.reason, {
+    targetId,
+    xpDelta: body.data.xpDelta,
+    coinsDelta: body.data.coinsDelta,
+    winsDelta: body.data.winsDelta,
+  });
+  return c.json({ ok: true });
+});
+
+app.post("/api/admin/king/:eventId/throne", async (c) => {
+  const user = c.get("user");
+  if (!user || !isHostOrAdmin(user.role)) return c.json({ error: "forbidden" }, 403);
+  const eventId = c.req.param("eventId");
+
+  const body = z
+    .object({
+      clear: z.boolean().optional(),
+      championName: z.string().trim().min(1).max(60).optional(),
+      championTrack: z.string().trim().max(80).default("Трек чемпиона"),
+      championSubId: z.string().nullable().optional(),
+      defenses: z.number().int().min(0).max(999).default(0),
+      currentMatchId: z.string().nullable().optional(),
+      nextDefenseAt: z.string().nullable().optional(),
+      historyNote: z.string().trim().max(120).optional(),
+    })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!body.success) return c.json({ error: "invalid_payload" }, 400);
+
+  const now = nowUtcIso();
+  if (body.data.clear) {
+    await c.env.DB.prepare("DELETE FROM king_throne WHERE event_id = ?").bind(eventId).run();
+    await logAdminAudit(c.env, user, "king_throne_updated", eventId, "Трон освобождён");
+    return c.json({ ok: true, cleared: true });
+  }
+
+  if (!body.data.championName) {
+    return c.json({ error: "missing_champion_name", message: "Укажите имя чемпиона" }, 400);
+  }
+
+  await c.env.DB.prepare(
+    `INSERT INTO king_throne (id, event_id, champion_sub_id, champion_name, champion_track, defenses, current_match_id, next_defense_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(event_id) DO UPDATE SET
+       champion_sub_id = excluded.champion_sub_id,
+       champion_name = excluded.champion_name,
+       champion_track = excluded.champion_track,
+       defenses = excluded.defenses,
+       current_match_id = excluded.current_match_id,
+       next_defense_at = excluded.next_defense_at,
+       updated_at = excluded.updated_at`
+  )
+    .bind(
+      newId("king"),
+      eventId,
+      body.data.championSubId ?? null,
+      body.data.championName,
+      body.data.championTrack,
+      body.data.defenses,
+      body.data.currentMatchId ?? null,
+      body.data.nextDefenseAt ?? null,
+      now
+    )
+    .run();
+
+  if (body.data.historyNote) {
+    await c.env.DB.prepare(
+      `INSERT INTO king_history (id, event_id, champion_name, challenger_name, result, defenses_after, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(newId("kh"), eventId, body.data.championName, "—", body.data.historyNote, body.data.defenses, now)
+      .run();
+  }
+
+  await logAdminAudit(c.env, user, "king_throne_updated", eventId, body.data.championName, { defenses: body.data.defenses });
+  return c.json({ ok: true });
+});
+
+app.get("/api/admin/drop", async (c) => {
+  const user = c.get("user");
+  if (!user || !isHostOrAdmin(user.role)) return c.json({ error: "forbidden" }, 403);
+
+  const [rewards, redemptions] = await Promise.all([
+    c.env.DB.prepare("SELECT * FROM drop_rewards ORDER BY created_at DESC").all(),
+    c.env.DB.prepare(
+      `SELECT dr.*, rw.title AS reward_title, u.display_name, u.username, u.telegram_id
+       FROM drop_redemptions dr
+       JOIN drop_rewards rw ON rw.id = dr.reward_id
+       JOIN users u ON u.id = dr.user_id
+       ORDER BY dr.created_at DESC
+       LIMIT 100`
+    ).all(),
+  ]);
+
+  return c.json({ rewards: rewards.results, redemptions: redemptions.results });
+});
+
+app.post("/api/admin/drop/rewards", async (c) => {
+  const user = c.get("user");
+  if (!user || !isHostOrAdmin(user.role)) return c.json({ error: "forbidden" }, 403);
+
+  const body = z
+    .object({
+      title: z.string().trim().min(2).max(80),
+      description: z.string().trim().max(300).default(""),
+      category: z.enum(["review", "cover", "profile", "badge"]).default("review"),
+      costCoins: z.number().int().min(1).max(100000),
+      stock: z.number().int().min(0).max(10000),
+      available: z.boolean().default(true),
+      note: z.string().trim().max(200).nullable().optional(),
+    })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!body.success) return c.json({ error: "invalid_payload" }, 400);
+
+  const id = newId("rw");
+  await c.env.DB.prepare(
+    `INSERT INTO drop_rewards (id, title, description, category, cost_coins, stock, available, note, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(id, body.data.title, body.data.description, body.data.category, body.data.costCoins, body.data.stock, body.data.available ? 1 : 0, body.data.note ?? null, nowUtcIso())
+    .run();
+
+  await logAdminAudit(c.env, user, "drop_reward_created", null, body.data.title, { costCoins: body.data.costCoins, stock: body.data.stock });
+  return c.json({ ok: true, id });
+});
+
+app.patch("/api/admin/drop/rewards/:rewardId", async (c) => {
+  const user = c.get("user");
+  if (!user || !isHostOrAdmin(user.role)) return c.json({ error: "forbidden" }, 403);
+  const rewardId = c.req.param("rewardId");
+
+  const body = z
+    .object({
+      title: z.string().trim().min(2).max(80).optional(),
+      description: z.string().trim().max(300).optional(),
+      costCoins: z.number().int().min(1).max(100000).optional(),
+      stock: z.number().int().min(0).max(10000).optional(),
+      available: z.boolean().optional(),
+      note: z.string().trim().max(200).nullable().optional(),
+    })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!body.success) return c.json({ error: "invalid_payload" }, 400);
+
+  await c.env.DB.prepare(
+    `UPDATE drop_rewards SET
+       title = COALESCE(?, title),
+       description = COALESCE(?, description),
+       cost_coins = COALESCE(?, cost_coins),
+       stock = COALESCE(?, stock),
+       available = COALESCE(?, available),
+       note = CASE WHEN ? = 1 THEN ? ELSE note END
+     WHERE id = ?`
+  )
+    .bind(
+      body.data.title ?? null,
+      body.data.description ?? null,
+      body.data.costCoins ?? null,
+      body.data.stock ?? null,
+      body.data.available === undefined ? null : body.data.available ? 1 : 0,
+      body.data.note !== undefined ? 1 : 0,
+      body.data.note ?? null,
+      rewardId
+    )
+    .run();
+  return c.json({ ok: true });
+});
+
+app.patch("/api/admin/drop/redemptions/:redemptionId", async (c) => {
+  const user = c.get("user");
+  if (!user || !isHostOrAdmin(user.role)) return c.json({ error: "forbidden" }, 403);
+  const redemptionId = c.req.param("redemptionId");
+
+  const body = z
+    .object({
+      status: z.enum(["requested", "in_progress", "done", "cancelled"]),
+      note: z.string().trim().max(200).optional(),
+    })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!body.success) return c.json({ error: "invalid_payload" }, 400);
+
+  const existing = await c.env.DB.prepare("SELECT * FROM drop_redemptions WHERE id = ?")
+    .bind(redemptionId)
+    .first<{ id: string; user_id: string; reward_id: string; cost_coins: number; status: string }>();
+  if (!existing) return c.json({ error: "not_found" }, 404);
+
+  await c.env.DB.prepare("UPDATE drop_redemptions SET status = ?, note = COALESCE(?, note) WHERE id = ?")
+    .bind(body.data.status, body.data.note ?? null, redemptionId)
+    .run();
+
+  if (body.data.status === "cancelled" && existing.status !== "cancelled") {
+    const now = nowUtcIso();
+    await c.env.DB.prepare("UPDATE users SET coins = coins + ?, updated_at = ? WHERE id = ?")
+      .bind(existing.cost_coins, now, existing.user_id)
+      .run();
+    await c.env.DB.prepare("UPDATE drop_rewards SET stock = stock + 1 WHERE id = ?")
+      .bind(existing.reward_id)
+      .run();
+    await c.env.DB.prepare(
+      `INSERT OR IGNORE INTO coin_ledger (id, user_id, delta, reason, ref_key, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    )
+      .bind(newId("coin"), existing.user_id, existing.cost_coins, "Возврат: отмена CXRNER DROP", `refund:${redemptionId}`, now)
+      .run();
+  }
+
+  await logAdminAudit(c.env, user, "drop_redemption_updated", null, body.data.status, { redemptionId });
+  return c.json({ ok: true });
 });
 
 app.post("/api/favorites/:submissionId", async (c) => {

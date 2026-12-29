@@ -126,6 +126,7 @@ export interface AuthUser {
   genres: string[];
   rolesList: string[];
   bio: string;
+  contactHandle?: string | null;
   notifySubmission: boolean;
   notifyMatchStart: boolean;
   notifyMatchResult: boolean;

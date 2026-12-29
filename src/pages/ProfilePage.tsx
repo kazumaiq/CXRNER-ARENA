@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { AnimatedNumber } from "../components/AnimatedNumber";
 import { AppShell } from "../components/AppShell";
-import { IconBroadcast, IconCrown, IconHeart, IconSpark, IconStar, IconTrophy } from "../components/Icons";
+import { IconBroadcast, IconCrown, IconExternal, IconHeart, IconShield, IconSpark, IconStar, IconTrophy } from "../components/Icons";
 import { SafeAvatar } from "../components/SafeAvatar";
 import { apiFetch } from "../lib/api";
 import { useApp } from "../lib/appContext";
@@ -32,6 +32,24 @@ export function ProfilePage() {
   const [devRoles, setDevRoles] = useState<Array<{ id: string; displayName: string; role: string }>>([]);
   const [unseenIds, setUnseenIds] = useState<Set<string>>(new Set());
   const [subTab, setSubTab] = useState<"activity" | "favorites" | "settings">("activity");
+  const [editName, setEditName] = useState("");
+  const [editBio, setEditBio] = useState("");
+  const [editGenres, setEditGenres] = useState("");
+  const [editRoles, setEditRoles] = useState("");
+  const [editContact, setEditContact] = useState("");
+  const [editCollab, setEditCollab] = useState(false);
+  const [profileMsg, setProfileMsg] = useState<string | null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  useEffect(() => {
+    if (!user) return;
+    setEditName(user.displayName || "");
+    setEditBio(user.bio || "");
+    setEditGenres((user.genres || []).join(", "));
+    setEditRoles((user.rolesList || []).join(", "));
+    setEditContact(user.contactHandle || "");
+    setEditCollab(Boolean(user.collabOpen));
+  }, [user]);
 
   useEffect(() => {
     setAmbientMode("neutral");
@@ -62,6 +80,34 @@ export function ProfilePage() {
     triggerHaptic("selection");
     await apiFetch("/api/profile/settings", { method: "POST", body: JSON.stringify(patch) }).catch(() => {});
     await refreshMe();
+  };
+
+  const savePublicProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingProfile(true);
+    setProfileMsg(null);
+    try {
+      const genres = editGenres.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 8);
+      const roles = editRoles.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 8);
+      await apiFetch("/api/profile/settings", {
+        method: "POST",
+        body: JSON.stringify({
+          displayName: editName.trim().length >= 2 ? editName.trim() : undefined,
+          bio: editBio.trim(),
+          genres,
+          roles,
+          collabOpen: editCollab,
+          contactHandle: editContact.trim() || null,
+        }),
+      });
+      triggerHaptic("success");
+      setProfileMsg("Публичный профиль сохранён");
+      await refreshMe();
+    } catch (err) {
+      setProfileMsg(err instanceof Error ? err.message : "Ошибка сохранения");
+    } finally {
+      setSavingProfile(false);
+    }
   };
 
   const tierIndex = user ? Math.max(0, RANK_TIERS.indexOf(user.rank.current)) : 0;
@@ -219,10 +265,16 @@ export function ProfilePage() {
                 </div>
 
                 {(user.role === "host" || user.role === "admin") && (
-                  <Link to="/host" className="btn-milky" style={{ width: "100%", marginTop: 14 }}>
-                    <IconBroadcast size={16} />
-                    Открыть пульт ведущего
-                  </Link>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 14 }}>
+                    <Link to="/admin" className="btn-milky" style={{ width: "100%" }}>
+                      <IconShield size={16} />
+                      Открыть Админ-панель
+                    </Link>
+                    <Link to="/host" className="btn-ghost" style={{ width: "100%" }}>
+                      <IconBroadcast size={16} />
+                      Пульт ведущего
+                    </Link>
+                  </div>
                 )}
                 {user.role === "judge" && (
                   <Link to="/judge" className="btn-violet" style={{ width: "100%", marginTop: 14 }}>
@@ -449,46 +501,96 @@ export function ProfilePage() {
               )}
 
               {subTab === "settings" && (
-                <motion.section
+                <motion.div
                   key="settings"
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -4 }}
-                  className="liquid-glass"
-                  style={{ borderRadius: 22, padding: 16, display: "flex", flexDirection: "column", gap: 14 }}
+                  style={{ display: "flex", flexDirection: "column", gap: 12 }}
                 >
-                  <label className="row-between" style={{ fontSize: 14, fontWeight: 600 }}>
-                    <span>Меньше эффектов</span>
-                    <input type="checkbox" className="toggle-switch" checked={reducedMotion} onChange={toggleReducedMotion} />
-                  </label>
-                  <label className="row-between" style={{ fontSize: 14, fontWeight: 600 }}>
-                    <span>Уведомления о заявках</span>
-                    <input
-                      type="checkbox"
-                      className="toggle-switch"
-                      checked={user.notifySubmission}
-                      onChange={(e) => void updateSetting({ notifySubmission: e.target.checked })}
-                    />
-                  </label>
-                  <label className="row-between" style={{ fontSize: 14, fontWeight: 600 }}>
-                    <span>Начало моей пары</span>
-                    <input
-                      type="checkbox"
-                      className="toggle-switch"
-                      checked={user.notifyMatchStart}
-                      onChange={(e) => void updateSetting({ notifyMatchStart: e.target.checked })}
-                    />
-                  </label>
-                  <label className="row-between" style={{ fontSize: 14, fontWeight: 600 }}>
-                    <span>Итоги моих дуэлей</span>
-                    <input
-                      type="checkbox"
-                      className="toggle-switch"
-                      checked={user.notifyMatchResult}
-                      onChange={(e) => void updateSetting({ notifyMatchResult: e.target.checked })}
-                    />
-                  </label>
-                </motion.section>
+                  <form
+                    onSubmit={savePublicProfile}
+                    className="liquid-glass liquid-glass--a"
+                    style={{ borderRadius: 22, padding: 16, display: "flex", flexDirection: "column", gap: 11 }}
+                  >
+                    <div className="row-between">
+                      <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>Мой публичный профиль</h3>
+                      <Link to={`/u/${user.id}`} className="pill pill--b" style={{ height: 26, padding: "0 10px", fontSize: 10.5 }}>
+                        <IconExternal size={12} />
+                        <span>Как видят другие</span>
+                      </Link>
+                    </div>
+                    {profileMsg && (
+                      <div className="pill pill--ok" style={{ height: "auto", padding: "8px 12px", borderRadius: 12, fontSize: 12 }}>
+                        {profileMsg}
+                      </div>
+                    )}
+                    <label className="field">
+                      <span className="field-label">Имя / никнейм</span>
+                      <input className="input" style={{ minHeight: 42, fontSize: 14 }} value={editName} onChange={(e) => setEditName(e.target.value)} minLength={2} maxLength={40} />
+                    </label>
+                    <label className="field">
+                      <span className="field-label">О себе</span>
+                      <textarea className="textarea" style={{ minHeight: 72, fontSize: 13.5 }} value={editBio} onChange={(e) => setEditBio(e.target.value)} maxLength={240} placeholder="Твой стиль, город, над чем работаешь..." />
+                    </label>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                      <label className="field">
+                        <span className="field-label">Жанры (через запятую)</span>
+                        <input className="input" style={{ minHeight: 40, fontSize: 13 }} value={editGenres} onChange={(e) => setEditGenres(e.target.value)} placeholder="Phonk, Trap" />
+                      </label>
+                      <label className="field">
+                        <span className="field-label">Роли (через запятую)</span>
+                        <input className="input" style={{ minHeight: 40, fontSize: 13 }} value={editRoles} onChange={(e) => setEditRoles(e.target.value)} placeholder="Битмейкер, Вокал" />
+                      </label>
+                    </div>
+                    <label className="field">
+                      <span className="field-label">Контакт (Telegram @user — открывается после согласия)</span>
+                      <input className="input" style={{ minHeight: 40, fontSize: 13 }} value={editContact} onChange={(e) => setEditContact(e.target.value)} placeholder="@username" maxLength={64} />
+                    </label>
+                    <label className="row-between" style={{ fontSize: 13.5, fontWeight: 600 }}>
+                      <span>Ищу коллаб (показывать в каталоге)</span>
+                      <input type="checkbox" className="toggle-switch" checked={editCollab} onChange={(e) => setEditCollab(e.target.checked)} />
+                    </label>
+                    <button type="submit" className="btn-milky" disabled={savingProfile}>
+                      {savingProfile ? "Сохраняем..." : "Сохранить профиль"}
+                    </button>
+                  </form>
+
+                  <section className="liquid-glass" style={{ borderRadius: 22, padding: 16, display: "flex", flexDirection: "column", gap: 14 }}>
+                    <h3 style={{ margin: 0, fontSize: 14.5, fontWeight: 800 }}>Интерфейс и уведомления</h3>
+                    <label className="row-between" style={{ fontSize: 14, fontWeight: 600 }}>
+                      <span>Меньше эффектов</span>
+                      <input type="checkbox" className="toggle-switch" checked={reducedMotion} onChange={toggleReducedMotion} />
+                    </label>
+                    <label className="row-between" style={{ fontSize: 14, fontWeight: 600 }}>
+                      <span>Уведомления о заявках</span>
+                      <input
+                        type="checkbox"
+                        className="toggle-switch"
+                        checked={user.notifySubmission}
+                        onChange={(e) => void updateSetting({ notifySubmission: e.target.checked })}
+                      />
+                    </label>
+                    <label className="row-between" style={{ fontSize: 14, fontWeight: 600 }}>
+                      <span>Начало моей пары</span>
+                      <input
+                        type="checkbox"
+                        className="toggle-switch"
+                        checked={user.notifyMatchStart}
+                        onChange={(e) => void updateSetting({ notifyMatchStart: e.target.checked })}
+                      />
+                    </label>
+                    <label className="row-between" style={{ fontSize: 14, fontWeight: 600 }}>
+                      <span>Итоги моих дуэлей</span>
+                      <input
+                        type="checkbox"
+                        className="toggle-switch"
+                        checked={user.notifyMatchResult}
+                        onChange={(e) => void updateSetting({ notifyMatchResult: e.target.checked })}
+                      />
+                    </label>
+                  </section>
+                </motion.div>
               )}
             </AnimatePresence>
 

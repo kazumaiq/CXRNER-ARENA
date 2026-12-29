@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { AnimatedNumber } from "../components/AnimatedNumber";
 import { AppShell } from "../components/AppShell";
-import { IconCrown, IconTrophy } from "../components/Icons";
+import { IconCrown, IconSearch, IconTrophy } from "../components/Icons";
 import { SafeAvatar } from "../components/SafeAvatar";
 import { PodiumSkeleton } from "../components/Skeletons";
 import { apiFetch } from "../lib/api";
@@ -31,13 +31,39 @@ interface NetworkCard {
   collabStatus: string | null;
 }
 
+interface DirectoryUser {
+  id: string;
+  displayName: string;
+  username: string | null;
+  role: string;
+  avatarUrl: string | null;
+  bio: string;
+  genres: string[];
+  roles: string[];
+  collabOpen: boolean;
+  wins: number;
+  xp: number;
+  rank: { current: string; progress: number };
+}
+
+const ROLE_LABELS: Record<string, string> = {
+  listener: "Слушатель",
+  artist: "Артист",
+  judge: "Жюри",
+  host: "Ведущий",
+  admin: "Админ",
+};
+
 export function RankingPage() {
   const { user, setAmbientMode } = useApp();
-  const [tab, setTab] = useState<"wins" | "xp" | "network">("wins");
+  const [tab, setTab] = useState<"wins" | "xp" | "network" | "people">("wins");
   const [winTop, setWinTop] = useState<RankRow[]>([]);
   const [xpTop, setXpTop] = useState<RankRow[]>([]);
   const [cards, setCards] = useState<NetworkCard[]>([]);
-  const [incoming, setIncoming] = useState<Array<{ id: string; from_name: string; message: string; status: string }>>([]);
+  const [incoming, setIncoming] = useState<Array<{ id: string; from_user_id: string; from_name: string; message: string; status: string }>>([]);
+  const [people, setPeople] = useState<DirectoryUser[]>([]);
+  const [peopleQ, setPeopleQ] = useState("");
+  const [peopleFilter, setPeopleFilter] = useState<"all" | "artists" | "collab">("all");
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState<string | null>(null);
 
@@ -57,9 +83,21 @@ export function RankingPage() {
     setLoading(false);
   }, []);
 
+  const loadPeople = useCallback(async () => {
+    const params = new URLSearchParams();
+    params.set("filter", peopleFilter);
+    if (peopleQ.trim()) params.set("q", peopleQ.trim());
+    const res = await apiFetch<{ users: DirectoryUser[] }>(`/api/users?${params.toString()}`).catch(() => ({ users: [] }));
+    setPeople(res.users);
+  }, [peopleFilter, peopleQ]);
+
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (tab === "people") void loadPeople();
+  }, [tab, loadPeople]);
 
   const list = tab === "wins" ? winTop : xpTop;
   const top3 = list.slice(0, 3);
@@ -88,7 +126,7 @@ export function RankingPage() {
           role="tablist"
           style={{
             display: "grid",
-            gridTemplateColumns: "repeat(3, 1fr)",
+            gridTemplateColumns: "repeat(4, 1fr)",
             padding: 4,
             borderRadius: 999,
             background: "rgba(18,13,28,0.88)",
@@ -98,8 +136,9 @@ export function RankingPage() {
         >
           {([
             ["wins", "Победы"],
-            ["xp", "Опыт (XP)"],
+            ["xp", "Опыт"],
             ["network", "Коллабы"],
+            ["people", "Люди"],
           ] as const).map(([k, label]) => {
             const active = tab === k;
             return (
@@ -116,7 +155,7 @@ export function RankingPage() {
                   position: "relative",
                   minHeight: 38,
                   borderRadius: 999,
-                  fontSize: 13,
+                  fontSize: 12,
                   fontWeight: 700,
                   color: active ? "#FFFFFF" : "var(--text-secondary)",
                   zIndex: 1,
@@ -149,7 +188,76 @@ export function RankingPage() {
         )}
 
         <AnimatePresence mode="wait">
-          {tab === "network" ? (
+          {tab === "people" ? (
+            <motion.div
+              key="people"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.22, ease: MOTION_EASE }}
+              style={{ display: "flex", flexDirection: "column", gap: 12 }}
+            >
+              <div className="liquid-glass" style={{ borderRadius: 20, padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
+                <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
+                  <IconSearch size={16} style={{ position: "absolute", left: 13, color: "var(--text-muted)", pointerEvents: "none" }} />
+                  <input
+                    className="input"
+                    style={{ paddingLeft: 38, minHeight: 42, fontSize: 14 }}
+                    placeholder="Найти артиста или слушателя..."
+                    value={peopleQ}
+                    onChange={(e) => setPeopleQ(e.target.value)}
+                  />
+                </div>
+                <div className="row" style={{ gap: 6 }}>
+                  {([
+                    ["all", "Все"],
+                    ["artists", "Артисты"],
+                    ["collab", "Ищут коллаб"],
+                  ] as const).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setPeopleFilter(val)}
+                      className={`pill ${peopleFilter === val ? "pill--b" : ""}`}
+                      style={{ height: 28, padding: "0 12px", fontSize: 11.5 }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {people.length === 0 ? (
+                <div className="liquid-glass" style={{ borderRadius: 22, padding: 24, textAlign: "center", fontSize: 13.5, color: "var(--text-secondary)" }}>
+                  Участники не найдены.
+                </div>
+              ) : (
+                <section className="liquid-glass" style={{ borderRadius: 24, padding: 6 }}>
+                  {people.map((u, idx) => (
+                    <div key={u.id}>
+                      {idx > 0 && <div className="editorial-divider" />}
+                      <Link to={`/u/${u.id}`} className="editorial-row">
+                        <SafeAvatar src={u.avatarUrl} alt={u.displayName} size={42} fontSize={15} />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div className="row" style={{ gap: 6 }}>
+                            <span className="truncate" style={{ fontSize: 14, fontWeight: 800 }}>{u.displayName}</span>
+                            {u.collabOpen && <span className="pill pill--b" style={{ height: 18, fontSize: 9, padding: "0 6px" }}>Коллаб</span>}
+                          </div>
+                          <div className="truncate" style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+                            {ROLE_LABELS[u.role] || u.role} · {u.rank.current}
+                            {u.username ? ` · @${u.username}` : ""}
+                          </div>
+                        </div>
+                        <div className="tabular" style={{ textAlign: "right", flexShrink: 0, fontSize: 12.5, fontWeight: 800 }}>
+                          {u.wins > 0 ? `${u.wins} поб.` : `${u.xp} XP`}
+                        </div>
+                      </Link>
+                    </div>
+                  ))}
+                </section>
+              )}
+            </motion.div>
+          ) : tab === "network" ? (
             <motion.div
               key="network"
               initial={{ opacity: 0, y: 8 }}
@@ -163,7 +271,9 @@ export function RankingPage() {
                   <div style={{ fontSize: 14.5, fontWeight: 800 }}>Входящие запросы</div>
                   {incoming.map((req) => (
                     <div key={req.id} className="row-between" style={{ fontSize: 13 }}>
-                      <span style={{ fontWeight: 700 }}>{req.from_name}</span>
+                      <Link to={`/u/${req.from_user_id}`} style={{ fontWeight: 700, color: "var(--accent-b)" }}>
+                        {req.from_name}
+                      </Link>
                       {req.status === "pending" ? (
                         <div className="row" style={{ gap: 6 }}>
                           <button
@@ -206,7 +316,7 @@ export function RankingPage() {
                 cards.map((c) => (
                   <div key={c.id} className="liquid-glass" style={{ borderRadius: 22, padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
                     <div className="row-between">
-                      <div className="row" style={{ gap: 10, minWidth: 0 }}>
+                      <Link to={`/u/${c.id}`} className="row" style={{ gap: 10, minWidth: 0, flex: 1 }}>
                         <SafeAvatar src={c.avatarUrl} alt={c.displayName} size={44} fontSize={16} />
                         <div style={{ minWidth: 0 }}>
                           <div className="truncate" style={{ fontSize: 15, fontWeight: 800 }}>{c.displayName}</div>
@@ -214,7 +324,7 @@ export function RankingPage() {
                             {c.genres.join(", ")} · {c.roles.join(", ")}
                           </div>
                         </div>
-                      </div>
+                      </Link>
                       <span className="pill pill--b">Ищу коллаб</span>
                     </div>
                     {c.bio && <div style={{ fontSize: 13, color: "var(--text-secondary)" }}>{c.bio}</div>}
@@ -311,8 +421,9 @@ export function RankingPage() {
                 {podiumOrder.map((p) => {
                   const isFirst = p.place === 1;
                   return (
-                    <div
+                    <Link
                       key={p.item.id}
+                      to={`/u/${p.item.id}`}
                       style={{
                         flex: 1,
                         minWidth: 0,
@@ -373,7 +484,7 @@ export function RankingPage() {
                           <AnimatedNumber value={tab === "wins" ? p.item.wins : p.item.xp} suffix={tab === "wins" ? " поб." : " XP"} />
                         </div>
                       </div>
-                    </div>
+                    </Link>
                   );
                 })}
               </section>
@@ -386,7 +497,8 @@ export function RankingPage() {
                     return (
                       <div key={u.id}>
                         {idx > 0 && <div className="editorial-divider" />}
-                        <div
+                        <Link
+                          to={`/u/${u.id}`}
                           className="editorial-row"
                           style={{
                             background: isMe ? "rgba(146,61,255,0.16)" : "transparent",
@@ -404,7 +516,7 @@ export function RankingPage() {
                           <div className="tabular" style={{ fontSize: 13.5, fontWeight: 800, flexShrink: 0 }}>
                             {tab === "wins" ? `${u.wins} поб.` : `${u.xp} XP`}
                           </div>
-                        </div>
+                        </Link>
                       </div>
                     );
                   })}

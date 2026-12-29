@@ -2,6 +2,7 @@ import { MotionConfig } from "motion/react";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { AppProvider } from "./lib/appContext";
 import { AudioEngineProvider } from "./lib/audioEngine";
+import { AdminPage } from "./pages/AdminPage";
 import { BattlesPage } from "./pages/BattlesPage";
 import { BracketPage } from "./pages/BracketPage";
 import { ChallengePage } from "./pages/ChallengePage";
@@ -15,6 +16,7 @@ import { ProfilePage } from "./pages/ProfilePage";
 import { RankingPage } from "./pages/RankingPage";
 import { StagePage } from "./pages/StagePage";
 import { SubmitPage } from "./pages/SubmitPage";
+import { UserProfilePage } from "./pages/UserProfilePage";
 
 export function App() {
   return (
@@ -27,6 +29,7 @@ export function App() {
               <Route path="/battles" element={<BattlesPage />} />
               <Route path="/match/:matchId" element={<MatchPage />} />
               <Route path="/bracket/:eventId" element={<BracketPage />} />
+              <Route path="/admin" element={<AdminPage />} />
               <Route path="/host" element={<HostPage />} />
               <Route path="/stage/:eventId" element={<StagePage />} />
               <Route path="/submit" element={<SubmitPage mode="form" />} />
@@ -37,6 +40,7 @@ export function App() {
               <Route path="/ranking" element={<RankingPage />} />
               <Route path="/drop" element={<DropPage />} />
               <Route path="/profile" element={<ProfilePage />} />
+              <Route path="/u/:userId" element={<UserProfilePage />} />
               <Route path="*" element={<HomePage />} />
             </Routes>
           </BrowserRouter>
