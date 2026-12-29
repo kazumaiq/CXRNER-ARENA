@@ -81,6 +81,9 @@ export function uploadWithProgress(
       }
     };
     xhr.onerror = () => reject(new ApiError(0, "network_error", "Нет связи при загрузке"));
+    xhr.timeout = 90000;
+    xhr.ontimeout = () => reject(new ApiError(0, "upload_timeout", "Нет ответа от сервера. Повтори сохранение."));
+    xhr.onabort = () => reject(new ApiError(0, "upload_abort", "Загрузка прервана"));
     xhr.send(formData);
   });
 }

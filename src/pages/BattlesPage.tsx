@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { GAME_MODE_LABELS, GAME_MODE_SHORT_RU, type ArtistTrackDTO, type GameMode } from "../../shared/types";
 import { AppShell } from "../components/AppShell";
 import { IconBracket, IconCrown, IconFlame, IconPlay, IconSpark, IconSwords, IconTrophy } from "../components/Icons";
+import { DemoPicker, playable } from "../components/DemoEditor";
 import { MatchmakingModal } from "../components/MatchmakingModal";
 import { apiFetch } from "../lib/api";
 import { useApp } from "../lib/appContext";
@@ -50,6 +51,10 @@ export function BattlesPage() {
   const [mmOpen, setMmOpen] = useState(false);
   const [mmMode, setMmMode] = useState<GameMode>("quick_battle");
   const [tracks, setTracks] = useState<ArtistTrackDTO[]>([]);
+  const [registering, setRegistering] = useState("");
+  const [selectedDemo, setSelectedDemo] = useState("");
+  const [rights, setRights] = useState(false);
+  const [joined, setJoined] = useState<string[]>([]);
   const [regBusy, setRegBusy] = useState<string | null>(null);
 
   const loadBattles = useCallback(async () => {
@@ -88,18 +93,16 @@ export function BattlesPage() {
       navigate("/profile");
       return;
     }
-    const trk = tracks.find((t) => t.cleanStatus === "clean" || t.cleanStatus === "uploaded");
-    if (!trk) {
-      setMmMode("quick_battle");
-      setMmOpen(true);
-      return;
-    }
+    const trk = tracks.find(t => t.id === selectedDemo && playable(t));
+    if (!trk || !rights || regBusy) return;
     setRegBusy(eventId);
     try {
       const res = await apiFetch<{ ok: true; started: boolean; registeredCount: number; maxSlots: number }>(`/api/tournaments/${eventId}/register`, {
         method: "POST",
-        body: JSON.stringify({ trackId: trk.id }),
+        body: JSON.stringify({ trackId: trk.id, rightsConfirmed: rights }),
       });
+      setJoined(prev => [...prev, eventId]);
+      setRegistering("");
       triggerHaptic("success");
       triggerCelebration({
         kind: "reward",
@@ -297,13 +300,31 @@ export function BattlesPage() {
                         type="button"
                         className="cosmic-btn-radar"
                         style={{ flex: 1.2, minHeight: 44, fontSize: 13 }}
-                        disabled={regBusy === ev.id}
-                        onClick={() => handleJoinTournament(ev.id)}
+                        disabled={!!regBusy || joined.includes(ev.id)}
+                        onClick={() => {
+                          if (!user) return navigate("/profile");
+                          setRegistering(registering === ev.id ? "" : ev.id);
+                          setSelectedDemo("");
+                          setRights(false);
+                        }}
                       >
-                        {regBusy === ev.id ? "Регистрируем..." : "Войти с треком"}
+                        {joined.includes(ev.id) ? "Ты в турнире" : registering === ev.id ? "Отмена" : "Войти с треком"}
                       </button>
                     )}
                   </div>
+                  {registering === ev.id && ev.status === "submissions_open" && (
+                    <div className="col" style={{ gap: 10, marginTop: 14 }}>
+                      <div className="field-label">Выбери демку для турнира</div>
+                      <DemoPicker tracks={tracks} value={selectedDemo}
+                        onChange={id => { setSelectedDemo(id); setRights(false); }} />
+                      <Link to="/profile?tab=arsenal" className="btn-ghost">+ Добавить демку в профиле</Link>
+                      <label className="demo-rights"><input type="checkbox" checked={rights}
+                        disabled={!selectedDemo || !!regBusy} onChange={e => setRights(e.target.checked)} />
+                        Подтверждаю права на трек и разрешаю участие в турнире</label>
+                      <button type="button" className="arena-action" disabled={!selectedDemo || !rights || !!regBusy}
+                        onClick={() => handleJoinTournament(ev.id)}>{regBusy ? "Регистрируем…" : "Подтвердить участие"}</button>
+                    </div>
+                  )}
                 </div>
               ))
             )}

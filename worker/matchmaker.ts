@@ -90,16 +90,19 @@ export async function launchMatchFromTracks(
 ): Promise<{ ok: true; matchId: string; eventId: string; votingClosesAt: string } | { ok: false; error: string }> {
   const [trkA, trkB, settings, season] = await Promise.all([
     env.DB.prepare("SELECT * FROM artist_tracks WHERE id = ?").bind(opts.trackAId).first<{
-      id: string; user_id: string; artist_name: string; title: string; genre: string; clean_status: string; duration_sec: number;
+      id: string; user_id: string; artist_name: string; title: string; genre: string; clean_status: string; duration_sec: number; moderation_status: string; preview_key: string | null;
     }>(),
     env.DB.prepare("SELECT * FROM artist_tracks WHERE id = ?").bind(opts.trackBId).first<{
-      id: string; user_id: string; artist_name: string; title: string; genre: string; clean_status: string; duration_sec: number;
+      id: string; user_id: string; artist_name: string; title: string; genre: string; clean_status: string; duration_sec: number; moderation_status: string; preview_key: string | null;
     }>(),
     getGameSettings(env),
     getActiveSeason(env),
   ]);
 
   if (!trkA || !trkB) return { ok: false, error: "track_not_found" };
+  if (!opts.isSandbox && [trkA, trkB].some(t => !t.preview_key || t.clean_status !== "clean" || t.moderation_status !== "approved")) {
+    return { ok: false, error: "track_not_ready" };
+  }
   if (trkA.user_id === trkB.user_id) return { ok: false, error: "same_user_match_forbidden" };
 
   const eventId = opts.eventId || MODE_ANCHOR_EVENT[opts.gameMode] || "sys_quick_battle";
@@ -318,7 +321,7 @@ export async function createFriendChallenge(
   }
 ): Promise<{ ok: true; id: string; code: string; shareUrl: string; expiresAt: string } | { ok: false; error: string }> {
   const trk = await env.DB.prepare(
-    "SELECT id, user_id, artist_name, title, clean_status FROM artist_tracks WHERE id = ? AND user_id = ?"
+    "SELECT id, user_id, artist_name, title, clean_status FROM artist_tracks WHERE id = ? AND user_id = ? AND preview_key IS NOT NULL AND clean_status = 'clean' AND moderation_status = 'approved'"
   )
     .bind(opts.challengerTrackId, opts.challengerUserId)
     .first<{ id: string; user_id: string; artist_name: string; title: string; clean_status: string }>();
@@ -443,12 +446,13 @@ export async function registerForTournament(
     id: string;
     title: string;
     max_slots: number;
+    mode: string;
     status: string;
     is_special: number;
     default_duration_hours: number;
   }>();
   if (!ev) return { ok: false, status: 404, error: "event_not_found" };
-  if (ev.status === "live" || ev.status === "finished") {
+  if (ev.mode !== "tournament" || ev.status !== "submissions_open" || ev.is_special || ![4, 8, 16, 32, 64].includes(ev.max_slots)) {
     return { ok: false, status: 409, error: "tournament_already_started" };
   }
 
@@ -464,56 +468,38 @@ export async function registerForTournament(
       peaks_json: string;
       duration_sec: number;
       clean_status: string;
+      moderation_status: string;
     }>();
   if (!trk) return { ok: false, status: 404, error: "track_not_found" };
 
-  const countRow = await env.DB.prepare("SELECT COUNT(*) AS c FROM submissions WHERE event_id = ? AND status = 'approved'")
-    .bind(eventId)
-    .first<{ c: number }>();
-  const existing = await env.DB.prepare("SELECT id FROM submissions WHERE event_id = ? AND user_id = ?")
-    .bind(eventId, userId)
-    .first<{ id: string }>();
-
+  if (!trk.preview_key || trk.clean_status !== "clean" || trk.moderation_status !== "approved") return { ok: false, status: 409, error: "track_not_ready" };
   const now = nowUtcIso();
-  const subId = existing?.id ?? newId("sub");
-  if (!existing) {
-    if ((countRow?.c ?? 0) >= ev.max_slots) {
-      return { ok: false, status: 409, error: "tournament_full" };
-    }
-    await env.DB.prepare(
+  const subId = newId("sub");
+  // Count in the same D1 transaction. Only the last successful entrant starts the bracket.
+  const count = "SELECT COUNT(*) AS c FROM submissions WHERE event_id = ? AND status = 'accepted'";
+  const [insert, total] = await env.DB.batch<{ c: number }>([
+    env.DB.prepare(
       `INSERT INTO submissions (
          id, event_id, user_id, artist_name, genre, contact, cover_key,
          track1_title, track1_preview_key, track1_peaks_json, track1_duration_sec, track1_status,
-         rights_confirmed, stream_consent, status, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, 1, 1, 'approved', ?, ?)`
-    )
-      .bind(
-        subId,
-        eventId,
-        userId,
-        trk.artist_name,
-        trk.genre,
-        trk.cover_key,
-        trk.title,
-        trk.preview_key,
-        trk.peaks_json,
-        trk.duration_sec,
-        trk.clean_status === "clean" ? "clean" : "uploaded",
-        now,
-        now
-      )
-      .run();
+         rights_confirmed, broadcast_confirmed, status, created_at, updated_at
+       ) SELECT ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, 'clean', 1, 0, 'accepted', ?, ?
+         FROM events WHERE id = ? AND status = 'submissions_open' AND (${count}) < max_slots
+       ON CONFLICT(event_id, user_id) DO NOTHING`
+    ).bind(subId, eventId, userId, trk.artist_name, trk.genre, trk.cover_key,
+      trk.title, trk.preview_key, trk.peaks_json, trk.duration_sec, now, now, eventId, eventId),
+    env.DB.prepare(count).bind(eventId),
+  ]);
+  if (!insert || !total?.results[0]) throw new Error("Tournament registration did not return a count");
+  const registeredCount = total.results[0].c;
+  if (!insert.meta.changes) {
+    return { ok: false, status: 409, error: registeredCount >= ev.max_slots ? "tournament_full" : "already_registered" };
   }
-
-  const newCountRow = await env.DB.prepare("SELECT COUNT(*) AS c FROM submissions WHERE event_id = ? AND status = 'approved'")
-    .bind(eventId)
-    .first<{ c: number }>();
-  const registeredCount = newCountRow?.c ?? 0;
 
   let started = false;
   if (registeredCount >= ev.max_slots && !ev.is_special) {
     // Auto-start round 1 bracket pairs
-    const subs = await env.DB.prepare("SELECT id, user_id, artist_name, track1_title FROM submissions WHERE event_id = ? AND status = 'approved' ORDER BY created_at ASC")
+    const subs = await env.DB.prepare("SELECT id, user_id, artist_name, track1_title FROM submissions WHERE event_id = ? AND status = 'accepted' ORDER BY created_at ASC")
       .bind(eventId)
       .all<{ id: string; user_id: string; artist_name: string; track1_title: string }>();
     const list = subs.results;

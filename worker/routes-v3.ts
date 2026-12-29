@@ -1,3 +1,4 @@
+import { saveTrack, trackDTO, trackLocked } from "./track-save";
 import type { Hono } from "hono";
 import { z } from "zod";
 import { awardXpAndCoins, checkRateLimit, isHostOrAdmin } from "./auth";
@@ -55,6 +56,11 @@ export async function getIpHash(req: Request, env: Env): Promise<string | null> 
   if (!ip) return null;
   return sha256Hex(`${ip}:${env.SESSION_SECRET || "cxrner"}`);
 }
+
+// Public surfaces must follow the same blind-round gate as the media endpoint.
+const publicTrack = `t.is_public_demo = 1 AND t.clean_status = 'clean' AND t.moderation_status = 'approved' AND t.preview_key IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM matches m WHERE (m.track_a_id=t.id OR m.track_b_id=t.id)
+    AND m.is_blind=1 AND m.status IN ('listening','voting','closed','tie'))`;
 
 export function registerV3Routes(app: Hono<AppEnv>): void {
   // ---------------------------------------------------------------------------
@@ -206,29 +212,14 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
       .bind(user.id)
       .all<Record<string, unknown>>();
     return c.json({
-      tracks: rows.results.map((r) => ({
-        id: String(r.id),
-        userId: String(r.user_id),
-        artistName: String(r.artist_name),
-        title: String(r.title),
-        genre: String(r.genre),
-        bpm: r.bpm ? Number(r.bpm) : null,
-        coverUrl: r.cover_key ? `/media/cover/${String(r.cover_key).replace(/^covers\//, "")}` : null,
-        previewUrl: r.preview_key || r.source_key ? `/media/track/${String(r.id)}` : null,
-        peaks: (() => { try { return JSON.parse(String(r.peaks_json || "[]")) as number[]; } catch { return []; } })(),
-        durationSec: Number(r.duration_sec || 0),
-        startSec: Number(r.start_sec || 0),
-        endSec: Number(r.end_sec || 0),
-        cleanStatus: String(r.clean_status),
-        moderationStatus: String(r.moderation_status),
-        moderationReason: r.moderation_reason ? String(r.moderation_reason) : null,
-        isPublicDemo: Number(r.is_public_demo) === 1,
-        playsCount: Number(r.plays_count || 0),
-        winsCount: Number(r.wins_count || 0),
-        battlesCount: Number(r.battles_count || 0),
-        createdAt: String(r.created_at),
-      })),
+      tracks: rows.results.map(trackDTO),
     });
+  });
+
+  app.post("/api/tracks/save", async (c) => {
+    const user = c.get("user");
+    if (!user) return c.json({ error: "unauthorized", message: "Войди через Telegram" }, 401);
+    return saveTrack(c.req.raw, c.env, user.id);
   });
 
   app.post("/api/tracks", async (c) => {
@@ -289,6 +280,7 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
       return c.json({ error: "forbidden" }, 403);
     }
 
+    if (await trackLocked(c.env, trackId)) return c.json({ error: "track_locked", message: "Демка уже участвует в баттле или поиске" }, 409);
     const bytes = new Uint8Array(await file.arrayBuffer());
     const now = nowUtcIso();
     const settings = await getGameSettings(c.env);
@@ -297,10 +289,10 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
       if (bytes.length > 5 * 1024 * 1024) return c.json({ error: "file_too_large" }, 413);
       const fmt = detectImageFormat(bytes);
       if (!fmt || fmt === "svg") return c.json({ error: "invalid_image_format" }, 400);
-      const key = `covers/trk_${trackId}.${fmt}`;
+      const key = `covers/${newId("demo")}.${fmt}`;
       await c.env.MEDIA.put(key, bytes, { httpMetadata: { contentType: mimeForFormat(fmt) } });
       await c.env.DB.prepare("UPDATE artist_tracks SET cover_key = ?, updated_at = ? WHERE id = ?").bind(key, now, trackId).run();
-      return c.json({ ok: true, coverUrl: `/media/cover/trk_${trackId}.${fmt}` });
+      return c.json({ ok: true, coverUrl: `/media/cover/${key.slice(7)}` });
     }
 
     const maxBytes = kind === "source" ? 25 * 1024 * 1024 : 12 * 1024 * 1024;
@@ -345,6 +337,7 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
     const id = c.req.param("id");
     const trk = await c.env.DB.prepare("SELECT user_id FROM artist_tracks WHERE id = ?").bind(id).first<{ user_id: string }>();
     if (!trk || (trk.user_id !== user.id && !isHostOrAdmin(user.role))) return c.json({ error: "forbidden" }, 403);
+    if (await trackLocked(c.env, id)) return c.json({ error: "track_locked", message: "Демка участвует в баттле, вызове или поиске" }, 409);
     const parsed = z
       .object({
         title: z.string().trim().min(1).max(80).optional(),
@@ -373,6 +366,9 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
     const id = c.req.param("id");
     const trk = await c.env.DB.prepare("SELECT user_id FROM artist_tracks WHERE id = ?").bind(id).first<{ user_id: string }>();
     if (!trk || (trk.user_id !== user.id && !isHostOrAdmin(user.role))) return c.json({ error: "forbidden" }, 403);
+    if (await trackLocked(c.env, id)) return c.json({ error: "track_locked", message: "Демка участвует в баттле, вызове или поиске" }, 409);
+    const history = await c.env.DB.prepare("SELECT 1 FROM matches WHERE track_a_id=? OR track_b_id=? LIMIT 1").bind(id,id).first();
+    if (history) return c.json({ error: "track_history", message: "Эта демка нужна для истории баттлов. Её можно скрыть из профиля." }, 409);
     await c.env.DB.prepare("DELETE FROM artist_tracks WHERE id = ?").bind(id).run();
     return c.json({ ok: true });
   });
@@ -398,26 +394,29 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
     }
 
     const trk = await c.env.DB.prepare(
-      "SELECT id, user_id, genre, clean_status, moderation_status FROM artist_tracks WHERE id = ? AND user_id = ?"
+      "SELECT id, user_id, genre, preview_key, clean_status, moderation_status FROM artist_tracks WHERE id = ? AND user_id = ?"
     )
       .bind(parsed.data.trackId, user.id)
-      .first<{ id: string; user_id: string; genre: string; clean_status: string; moderation_status: string }>();
+      .first<{ id: string; user_id: string; genre: string; preview_key: string | null; clean_status: string; moderation_status: string }>();
     if (!trk) return c.json({ error: "track_not_found", message: "Трек не найден" }, 404);
-    if (trk.clean_status !== "clean" && trk.clean_status !== "uploaded") {
+    if (!trk.preview_key || trk.clean_status !== "clean") {
       return c.json({ error: "track_audio_missing", message: "Загрузите аудиофрагмент перед поиском соперника" }, 400);
     }
     if (trk.moderation_status === "rejected") {
       return c.json({ error: "track_rejected", message: "Трек отклонён модерацией" }, 403);
     }
-    if (settings.moderationMode === "manual" && trk.moderation_status !== "approved") {
+    if (trk.moderation_status !== "approved") {
       return c.json({ error: "track_pending_moderation", message: "Трек ожидает одобрения модератора" }, 409);
     }
 
     const existing = await c.env.DB.prepare(
-      "SELECT id FROM matchmaking_queue WHERE user_id = ? AND status = 'searching' AND game_mode = ? LIMIT 1"
+      "SELECT id, track_id FROM matchmaking_queue WHERE user_id = ? AND status = 'searching' AND game_mode = ? LIMIT 1"
     )
       .bind(user.id, parsed.data.gameMode)
-      .first<{ id: string }>();
+      .first<{ id: string; track_id: string }>();
+    if (existing && existing.track_id !== parsed.data.trackId) {
+      return c.json({ error: "already_searching", message: "В этом режиме уже ищем соперника для другой демки. Сначала отмени поиск на главной." }, 409);
+    }
     const now = nowUtcIso();
     const queueId = existing?.id ?? newId("q");
     if (!existing) {
@@ -586,10 +585,14 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
   app.post("/api/tournaments/:eventId/register", async (c) => {
     const user = c.get("user");
     if (!user) return c.json({ error: "unauthorized" }, 401);
-    const parsed = z.object({ trackId: z.string().min(1) }).safeParse(await c.req.json().catch(() => null));
+    const parsed = z.object({ trackId: z.string().min(1), rightsConfirmed: z.literal(true) }).safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "invalid_payload" }, 400);
     const res = await registerForTournament(c.env, c.req.param("eventId"), user.id, parsed.data.trackId, getBaseUrl(c.req.url, c.env));
-    if (!res.ok) return c.json({ error: res.error }, res.status as 400 | 404 | 409);
+    if (!res.ok) {
+      const message = res.error === "already_registered" ? "Ты уже зарегистрирован в этом турнире" :
+        res.error === "track_not_ready" ? "Демка ещё не готова к баттлу" : "Регистрация закрыта или места закончились";
+      return c.json({ error: res.error, message }, res.status as 400 | 404 | 409);
+    }
     return c.json(res);
   });
 
@@ -914,8 +917,8 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
       `SELECT u.id, u.display_name, u.username, u.role, u.avatar_url, u.bio, u.genres_json, u.roles_json,
               u.collab_open, u.xp, u.wins, u.losses, u.mmr, u.win_streak, u.equipped_frame, u.equipped_title,
               (SELECT COUNT(*) FROM follows f WHERE f.following_user_id = u.id) AS followers_count,
-              (SELECT t.id FROM artist_tracks t WHERE t.user_id = u.id AND t.is_public_demo = 1 AND t.moderation_status = 'approved' ORDER BY t.created_at DESC LIMIT 1) AS demo_track_id,
-              (SELECT t.title FROM artist_tracks t WHERE t.user_id = u.id AND t.is_public_demo = 1 AND t.moderation_status = 'approved' ORDER BY t.created_at DESC LIMIT 1) AS demo_track_title
+              (SELECT t.id FROM artist_tracks t WHERE t.user_id = u.id AND ${publicTrack} ORDER BY t.created_at DESC LIMIT 1) AS demo_track_id,
+              (SELECT t.title FROM artist_tracks t WHERE t.user_id = u.id AND ${publicTrack} ORDER BY t.created_at DESC LIMIT 1) AS demo_track_title
        FROM users u
        WHERE u.is_sandbox = 0
        ORDER BY u.mmr DESC, u.wins DESC, u.xp DESC
@@ -979,7 +982,7 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
       me ? c.env.DB.prepare("SELECT 1 FROM follows WHERE follower_user_id = ? AND following_user_id = ?").bind(me.id, targetId).first() : Promise.resolve(null),
       c.env.DB.prepare(
         `SELECT id, title, genre, duration_sec, cover_key, wins_count, battles_count
-         FROM artist_tracks WHERE user_id = ? AND is_public_demo = 1 AND moderation_status = 'approved' ORDER BY created_at DESC LIMIT 12`
+         FROM artist_tracks t WHERE t.user_id = ? AND ${publicTrack} ORDER BY t.created_at DESC LIMIT 12`
       )
         .bind(targetId)
         .all<Record<string, unknown>>(),

@@ -513,7 +513,7 @@ export function HomePage() {
         </section>
       </div>
 
-      <MatchmakingModal open={mmOpen} onClose={() => setMmOpen(false)} initialMode={mmMode} />
+      <MatchmakingModal open={mmOpen} onClose={() => { setMmOpen(false); void loadData(); }} initialMode={mmMode} />
     </AppShell>
   );
 }

@@ -18,9 +18,9 @@ import {
 } from "../components/Icons";
 import { MatchmakingModal } from "../components/MatchmakingModal";
 import { SafeAvatar } from "../components/SafeAvatar";
-import { apiFetch, getStoredToken } from "../lib/api";
+import { apiFetch } from "../lib/api";
 import { useApp } from "../lib/appContext";
-import { createCleanWavPreview } from "../lib/audioCleaner";
+import { DemoEditor, DemoSummary, playable } from "../components/DemoEditor";
 import { shareTelegramUrl, triggerHaptic } from "../lib/telegram";
 
 type TabKey = "arsenal" | "quests" | "collection" | "referrals" | "settings";
@@ -64,10 +64,10 @@ export function ProfilePage() {
   const [devRoles, setDevRoles] = useState<Array<{ id: string; displayName: string; role: string }>>([]);
 
   const [mmOpen, setMmOpen] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [newTitle, setNewTitle] = useState("");
-  const [newGenre, setNewGenre] = useState("Electronic");
-  const [newFile, setNewFile] = useState<File | null>(null);
+  const [editing, setEditing] = useState<ArtistTrackDTO | "new" | null>(null);
+  const [chosen, setChosen] = useState("");
+  const [notice, setNotice] = useState("");
+  const [removing, setRemoving] = useState("");
   const [copied, setCopied] = useState(false);
 
   // Profile editor
@@ -113,36 +113,6 @@ export function ProfilePage() {
     setTab(t);
     setParams({ tab: t }, { replace: true });
     triggerHaptic("selection");
-  };
-
-  const handleUploadTrack = async () => {
-    if (!newFile || !newTitle.trim()) return;
-    setUploading(true);
-    try {
-      const cleaned = await createCleanWavPreview(newFile, 0, 15);
-      const created = await apiFetch<{ ok: true; id: string }>("/api/tracks", {
-        method: "POST",
-        body: JSON.stringify({ title: newTitle.trim(), genre: newGenre, isPublicDemo: true }),
-      });
-      const fd = new FormData();
-      fd.append("trackId", created.id);
-      fd.append("kind", "preview");
-      fd.append("file", new File([cleaned.blob], "preview.wav", { type: "audio/wav" }));
-      fd.append("durationSec", String(cleaned.durationSec));
-      fd.append("peaksJson", JSON.stringify(cleaned.peaks));
-      const token = getStoredToken();
-      await fetch("/api/media/track-upload", {
-        method: "POST",
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        body: fd,
-      });
-      setNewTitle("");
-      setNewFile(null);
-      triggerHaptic("success");
-      await loadData();
-    } finally {
-      setUploading(false);
-    }
   };
 
   const handleSaveSettings = async (patch: Record<string, unknown>) => {
@@ -280,63 +250,47 @@ export function ProfilePage() {
 
         {/* ARSENAL */}
         {tab === "arsenal" && (
-          <div className="col" style={{ gap: 12 }}>
-            <div className="cosmic-card-chamfer" style={{ padding: 14 }}>
-              <div style={{ fontSize: 14.5, fontWeight: 800, marginBottom: 8 }}>Добавить трек в арсенал</div>
-              <div className="col" style={{ gap: 8 }}>
-                <input className="input" placeholder="Название трека" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} />
-                <div className="row" style={{ gap: 8 }}>
-                  <select className="select" value={newGenre} onChange={(e) => setNewGenre(e.target.value)} style={{ flex: 1 }}>
-                    {["Electronic", "Phonk", "Hip-Hop", "R&B", "House", "Hyperpop", "Ambient"].map((g) => (
-                      <option key={g} value={g}>{g}</option>
-                    ))}
-                  </select>
-                  <label className="btn-ghost" style={{ cursor: "pointer", padding: "0 12px" }}>
-                    <IconUpload size={15} /> {newFile ? "Выбран" : "Файл"}
-                    <input type="file" accept="audio/*,.mp3,.wav,.flac" hidden onChange={(e) => setNewFile(e.target.files?.[0] || null)} />
-                  </label>
+          <section className="col" style={{ gap: 12 }} id="arsenal">
+            {editing ? <DemoEditor key={editing === "new" ? "new" : editing.id}
+              track={editing === "new" ? undefined : editing}
+              onCancel={() => setEditing(null)}
+              onSaved={saved => {
+                setTracks(prev => [saved, ...prev.filter(t => t.id !== saved.id)]);
+                setEditing(null);
+                setNotice(saved.moderationStatus === "pending" ? "Демка отправлена на модерацию" : "Демка сохранена");
+              }} /> : <>
+              <button type="button" className="arena-action" disabled={!!removing}
+                onClick={() => { setEditing("new"); setNotice(""); }}>
+                <IconUpload size={18}/> Добавить демку
+              </button>
+              {notice && <div className="demo-notice" role="status">{notice}</div>}
+              {!tracks.length && <div className="demo-caption">Добавь обложку и выбери до 15 секунд трека для первого баттла.</div>}
+              {tracks.map(t => <article key={t.id} className="demo-item">
+                <div className="demo-row"><DemoSummary track={t} /></div>
+                {t.previewUrl && <audio preload="none" controls src={t.previewUrl} aria-label={t.title}
+                  onPlay={e => document.querySelectorAll("audio").forEach(a => { if (a !== e.currentTarget) a.pause(); })} />}
+                <div className="demo-actions">
+                  <button type="button" disabled={!playable(t) || !!removing} onClick={() => { setChosen(t.id); setMmOpen(true); }}>
+                    <IconSwords size={14}/> В бой
+                  </button>
+                  <button type="button" disabled={!!removing} onClick={() => {
+                    setNotice(""); setEditing(t);
+                    requestAnimationFrame(() => document.getElementById("arsenal")?.scrollIntoView({ block: "nearest" }));
+                  }}>Изменить</button>
+                  <button type="button" aria-label={"Удалить " + t.title} disabled={!!removing} onClick={async () => {
+                    if (!window.confirm("Удалить демку «" + t.title + "»?")) return;
+                    setRemoving(t.id);
+                    try {
+                      await apiFetch("/api/tracks/" + t.id, { method: "DELETE" });
+                      setTracks(prev => prev.filter(row => row.id !== t.id));
+                      setNotice("Демка удалена");
+                    } catch (err) { window.alert(err instanceof Error ? err.message : "Не удалось удалить демку"); }
+                    finally { setRemoving(""); }
+                  }}><IconTrash size={16}/></button>
                 </div>
-                <button type="button" className="cosmic-btn-radar" style={{ minHeight: 44, fontSize: 13.5 }} disabled={uploading || !newFile || !newTitle.trim()} onClick={handleUploadTrack}>
-                  {uploading ? "Очищаем и сохраняем..." : "Сохранить трек"}
-                </button>
-              </div>
-            </div>
-
-            {tracks.length === 0 ? (
-              <div className="liquid-glass" style={{ padding: 18, borderRadius: 18, textAlign: "center", fontSize: 13, color: "var(--text-secondary)" }}>
-                Загрузи свой первый трек, чтобы участвовать в автоматических дуэлях 24/7.
-              </div>
-            ) : (
-              tracks.map((t) => (
-                <div key={t.id} className="cosmic-card-chamfer" style={{ padding: "12px 14px" }}>
-                  <div className="row-between">
-                    <div style={{ minWidth: 0 }}>
-                      <div className="truncate" style={{ fontSize: 14.5, fontWeight: 800 }}>{t.title}</div>
-                      <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
-                        {t.genre} · {Math.round(t.durationSec)} с · {t.winsCount} поб. / {t.battlesCount} дуэлей
-                      </div>
-                    </div>
-                    <div className="row" style={{ gap: 6 }}>
-                      <button type="button" className="pill pill--b" onClick={() => setMmOpen(true)}>
-                        <IconSwords size={12} /> В бой
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Удалить"
-                        onClick={async () => {
-                          await apiFetch(`/api/tracks/${t.id}`, { method: "DELETE" });
-                          await loadData();
-                        }}
-                        style={{ width: 30, height: 30, borderRadius: 99, background: "rgba(255,93,115,0.14)", color: "var(--danger)", display: "grid", placeItems: "center" }}
-                      >
-                        <IconTrash size={14} />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
+              </article>)}
+            </>}
+          </section>
         )}
 
         {/* QUESTS */}
@@ -587,7 +541,7 @@ export function ProfilePage() {
         )}
       </div>
 
-      <MatchmakingModal open={mmOpen} onClose={() => setMmOpen(false)} />
+      <MatchmakingModal open={mmOpen} initialTrackId={chosen} onClose={() => { setMmOpen(false); void loadData(); }} />
     </AppShell>
   );
 }

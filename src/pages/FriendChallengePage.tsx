@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import type { ArtistTrackDTO } from "../../shared/types";
 import { AppShell } from "../components/AppShell";
-import { IconCheck, IconSwords } from "../components/Icons";
+import { DemoEditor, DemoPicker, playable } from "../components/DemoEditor";
+import { IconSwords } from "../components/Icons";
 import { SafeAvatar } from "../components/SafeAvatar";
 import { apiFetch } from "../lib/api";
 import { useApp } from "../lib/appContext";
@@ -32,6 +33,7 @@ export function FriendChallengePage() {
   const [info, setInfo] = useState<ChallengeInfo | null>(null);
   const [tracks, setTracks] = useState<ArtistTrackDTO[]>([]);
   const [selectedTrack, setSelectedTrack] = useState("");
+  const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -43,7 +45,7 @@ export function FriendChallengePage() {
       void apiFetch<{ tracks: ArtistTrackDTO[] }>("/api/tracks")
         .then((r) => {
           setTracks(r.tracks);
-          if (r.tracks[0]) setSelectedTrack(r.tracks[0].id);
+          setSelectedTrack(r.tracks.find(playable)?.id || "");
         })
         .catch(() => {});
     }
@@ -86,7 +88,7 @@ export function FriendChallengePage() {
           <div className="cosmic-card-chamfer" style={{ padding: 22, textAlign: "center" }}>
             <div className="pill pill--a" style={{ marginBottom: 14 }}>FRIEND BATTLE · {info.durationHours}ч</div>
             <div style={{ width: 84, height: 84, margin: "0 auto 12px" }} className="rank-frame">
-              <SafeAvatar src={info.challengerAvatar} alt={info.challengerName} size="100%" fontSize={26} />
+              <SafeAvatar src={info.coverUrl || info.challengerAvatar} alt={info.challengerName} size="100%" fontSize={26} />
             </div>
             <h1 className="chrome-text" style={{ margin: 0, fontSize: 22, fontWeight: 900 }}>
               {info.challengerName} вызывает тебя!
@@ -106,36 +108,19 @@ export function FriendChallengePage() {
               </button>
             ) : (
               <div className="col" style={{ gap: 10, marginTop: 18, textAlign: "left" }}>
-                <div className="field-label">Выбери свой трек для ответа</div>
-                {tracks.length === 0 ? (
-                  <div style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>
-                    У тебя ещё нет треков. Загрузи трек на главной или в Профиль → Арсенал.
-                  </div>
-                ) : (
-                  tracks.map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => setSelectedTrack(t.id)}
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        padding: "10px 12px",
-                        borderRadius: 14,
-                        border: selectedTrack === t.id ? "1px solid var(--accent-b)" : "1px solid rgba(255,255,255,0.1)",
-                        background: selectedTrack === t.id ? "rgba(106,223,255,0.14)" : "rgba(255,255,255,0.03)",
-                      }}
-                    >
-                      <span style={{ fontSize: 13.5, fontWeight: 700 }}>{t.title}</span>
-                      {selectedTrack === t.id && <IconCheck size={15} style={{ color: "var(--accent-b)" }} />}
-                    </button>
-                  ))
-                )}
+                {user && (editing ? <DemoEditor onCancel={() => setEditing(false)} onSaved={saved => {
+                  setTracks(prev => [saved, ...prev.filter(t => t.id !== saved.id)]);
+                  setSelectedTrack(playable(saved) ? saved.id : "");
+                  setEditing(false);
+                }} /> : <>
+                  <div className="field-label">Выбери демку для ответа</div>
+                  <DemoPicker tracks={tracks} value={selectedTrack} onChange={setSelectedTrack} />
+                  <button type="button" className="btn-ghost" disabled={busy} onClick={() => { setEditing(true); setError(null); }}>+ Добавить демку</button>
+                </>)}
 
                 {error && <div style={{ fontSize: 12.5, color: "var(--danger)" }}>{error}</div>}
 
-                <button type="button" className="cosmic-btn-radar" disabled={busy} onClick={handleAccept} style={{ width: "100%", marginTop: 6 }}>
+                <button type="button" className="cosmic-btn-radar" disabled={busy || (!!user && !selectedTrack)} onClick={handleAccept} style={{ width: "100%", marginTop: 6, display: editing ? "none" : undefined }}>
                   <IconSwords size={17} />
                   {busy ? "Запускаем дуэль..." : "Принять вызов"}
                 </button>

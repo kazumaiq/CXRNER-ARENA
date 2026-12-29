@@ -47,6 +47,7 @@ interface PublicExtras {
   equippedBanner: string;
   equippedTitle: string;
   publicDemos: Array<{
+    coverUrl: string | null;
     id: string;
     title: string;
     genre: string;
@@ -190,6 +191,7 @@ export function UserProfilePage() {
                 className="cosmic-card-chamfer"
                 style={{ padding: "12px 14px", display: "flex", alignItems: "center", gap: 12, textAlign: "left" }}
               >
+                {d.coverUrl && <SafeAvatar src={d.coverUrl} size={44} radius={9} alt={d.title} />}
                 <div style={{ width: 38, height: 38, borderRadius: 99, background: "rgba(106,223,255,0.2)", display: "grid", placeItems: "center", flexShrink: 0 }}>
                   {playingId === d.id ? <IconPause size={15} /> : <IconPlay size={15} />}
                 </div>

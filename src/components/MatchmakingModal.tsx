@@ -2,11 +2,11 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import type { ArtistTrackDTO, GameMode, VotingDurationHours } from "../../shared/types";
-import { apiFetch, getStoredToken } from "../lib/api";
+import { apiFetch } from "../lib/api";
 import { useApp } from "../lib/appContext";
-import { createCleanWavPreview } from "../lib/audioCleaner";
+import { DemoEditor, DemoPicker, playable } from "./DemoEditor";
 import { shareTelegramUrl, triggerHaptic } from "../lib/telegram";
-import { IconCheck, IconClose, IconCopy, IconShare, IconSwords, IconUpload } from "./Icons";
+import { IconCheck, IconClose, IconCopy, IconShare, IconSwords } from "./Icons";
 
 const MODES: Array<{ id: GameMode; label: string; desc: string; accent: string }> = [
   { id: "quick_battle", label: "Quick Battle", desc: "Быстрая авто-дуэль 24/7", accent: "#923DFF" },
@@ -17,18 +17,18 @@ const MODES: Array<{ id: GameMode; label: string; desc: string; accent: string }
 ];
 
 const DURATIONS: VotingDurationHours[] = [1, 6, 12, 24, 48];
-const GENRES = ["Electronic", "Phonk", "Hip-Hop", "R&B", "House", "Hyperpop", "Ambient", "Pop"];
-
 export function MatchmakingModal({
   open,
   onClose,
   initialMode = "quick_battle",
+  initialTrackId,
   targetUserId = null,
   targetUserName = null,
 }: {
   open: boolean;
   onClose: () => void;
   initialMode?: GameMode;
+  initialTrackId?: string;
   targetUserId?: string | null;
   targetUserName?: string | null;
 }) {
@@ -41,14 +41,8 @@ export function MatchmakingModal({
   const [selectedTrackId, setSelectedTrackId] = useState<string>("");
   const [loadingTracks, setLoadingTracks] = useState(false);
 
-  // Quick inline upload
   const [showUpload, setShowUpload] = useState(false);
-  const [newTitle, setNewTitle] = useState("");
-  const [newGenre, setNewGenre] = useState("Electronic");
-  const [newFile, setNewFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
-  const [isPublicDemo, setIsPublicDemo] = useState(true);
-
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [radarState, setRadarState] = useState<{ status: "searching" | "friend_link"; message: string; shareUrl?: string; queuePos?: number } | null>(null);
@@ -59,64 +53,25 @@ export function MatchmakingModal({
     setMode(targetUserId ? "friend_battle" : initialMode);
     setError(null);
     setRadarState(null);
-    if (!user) return;
+    setTracks([]);
+    setSelectedTrackId("");
+    setShowUpload(false);
+    if (!user?.id) return;
+    let active = true;
     setLoadingTracks(true);
     void apiFetch<{ tracks: ArtistTrackDTO[] }>("/api/tracks")
-      .then((res) => {
-        setTracks(res.tracks);
-        const firstReady = res.tracks.find((t) => t.cleanStatus === "clean" || t.cleanStatus === "uploaded");
-        if (firstReady) setSelectedTrackId(firstReady.id);
-        else setShowUpload(true);
+      .then(({ tracks }) => {
+        if (!active) return;
+        setTracks(tracks);
+        const selected = tracks.find(t => playable(t) && (!initialTrackId || t.id === initialTrackId));
+        if (selected) setSelectedTrackId(selected.id);
+        else if (initialTrackId) setError("Эта демка недоступна. Выбери другую.");
+        if (!tracks.length) setShowUpload(true);
       })
-      .catch(() => {})
-      .finally(() => setLoadingTracks(false));
-  }, [open, initialMode, targetUserId, user]);
-
-  const handleUploadTrack = async () => {
-    if (!newFile || !newTitle.trim()) {
-      setError("Укажите название трека и выберите аудиофайл (MP3/WAV/FLAC)");
-      return;
-    }
-    setUploading(true);
-    setError(null);
-    try {
-      const cleaned = await createCleanWavPreview(newFile, 0, 15);
-      const created = await apiFetch<{ ok: true; id: string }>("/api/tracks", {
-        method: "POST",
-        body: JSON.stringify({ title: newTitle.trim(), genre: newGenre, isPublicDemo }),
-      });
-
-      const fd = new FormData();
-      fd.append("trackId", created.id);
-      fd.append("kind", "preview");
-      fd.append("file", new File([cleaned.blob], "preview.wav", { type: "audio/wav" }));
-      fd.append("durationSec", String(cleaned.durationSec));
-      fd.append("peaksJson", JSON.stringify(cleaned.peaks));
-
-      const token = getStoredToken();
-      const resp = await fetch("/api/media/track-upload", {
-        method: "POST",
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        body: fd,
-      });
-      if (!resp.ok) {
-        const d = (await resp.json().catch(() => ({}))) as { message?: string; error?: string };
-        throw new Error(d.message || d.error || "Не удалось загрузить аудио");
-      }
-
-      const fresh = await apiFetch<{ tracks: ArtistTrackDTO[] }>("/api/tracks");
-      setTracks(fresh.tracks);
-      setSelectedTrackId(created.id);
-      setShowUpload(false);
-      setNewTitle("");
-      setNewFile(null);
-      triggerHaptic("success");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Ошибка загрузки");
-    } finally {
-      setUploading(false);
-    }
-  };
+      .catch(() => { if (active) setError("Не удалось загрузить список демок. Открой окно ещё раз."); })
+      .finally(() => { if (active) setLoadingTracks(false); });
+    return () => { active = false; };
+  }, [open, initialMode, initialTrackId, targetUserId, user?.id]);
 
   const handleStart = async () => {
     if (!user) {
@@ -146,7 +101,7 @@ export function MatchmakingModal({
         });
         setRadarState({
           status: "friend_link",
-          message: targetUserName ? `Вызов отправлен ${targetUserName}!` : "Личная ссылка на баттл готова!",
+          message: targetUserName ? `Отправь ссылку для ${targetUserName}` : "Личная ссылка на баттл готова!",
           shareUrl: res.shareUrl,
         });
         triggerHaptic("success");
@@ -194,7 +149,7 @@ export function MatchmakingModal({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           className="cosmic-sheet-backdrop"
-          onClick={onClose}
+          onClick={busy || uploading ? undefined : onClose}
         >
           <motion.div
             initial={{ y: 48, opacity: 0, scale: 0.96 }}
@@ -215,7 +170,7 @@ export function MatchmakingModal({
               </div>
               <button
                 type="button"
-                onClick={onClose}
+                onClick={busy || uploading ? undefined : onClose}
                 aria-label="Закрыть"
                 style={{ width: 36, height: 36, borderRadius: 99, background: "rgba(255,255,255,0.08)", display: "grid", placeItems: "center" }}
               >
@@ -283,7 +238,7 @@ export function MatchmakingModal({
                   </div>
                 )}
 
-                <button type="button" className="btn-ghost" style={{ width: "100%" }} onClick={onClose}>
+                <button type="button" className="btn-ghost" style={{ width: "100%" }} onClick={busy || uploading ? undefined : onClose}>
                   Готово
                 </button>
               </div>
@@ -351,106 +306,19 @@ export function MatchmakingModal({
                   </div>
                 </div>
 
-                {/* Track selector or quick upload */}
-                <div>
-                  <div className="row-between" style={{ marginBottom: 8 }}>
-                    <span className="field-label">Твой трек</span>
-                    <button
-                      type="button"
-                      onClick={() => setShowUpload((v) => !v)}
-                      style={{ fontSize: 12, fontWeight: 700, color: "var(--accent-b)" }}
-                    >
-                      {showUpload ? "Выбрать из списка" : "+ Загрузить новый"}
-                    </button>
-                  </div>
-
-                  {showUpload ? (
-                    <div className="liquid-glass" style={{ padding: 12, borderRadius: 18, display: "flex", flexDirection: "column", gap: 10 }}>
-                      <input
-                        className="input"
-                        placeholder="Название трека"
-                        value={newTitle}
-                        onChange={(e) => setNewTitle(e.target.value)}
-                      />
-                      <select className="select" value={newGenre} onChange={(e) => setNewGenre(e.target.value)}>
-                        {GENRES.map((g) => (
-                          <option key={g} value={g}>{g}</option>
-                        ))}
-                      </select>
-                      <label
-                        className="btn-ghost"
-                        style={{ justifyContent: "center", cursor: "pointer", fontSize: 13 }}
-                      >
-                        <IconUpload size={16} />
-                        {newFile ? newFile.name.slice(0, 26) : "Выбрать MP3 / WAV / FLAC"}
-                        <input
-                          type="file"
-                          accept="audio/*,.mp3,.wav,.flac"
-                          hidden
-                          onChange={(e) => setNewFile(e.target.files?.[0] || null)}
-                        />
-                      </label>
-                      <label className="row" style={{ fontSize: 12, color: "var(--text-secondary)", cursor: "pointer" }}>
-                        <input
-                          type="checkbox"
-                          className="toggle-switch"
-                          checked={isPublicDemo}
-                          onChange={(e) => setIsPublicDemo(e.target.checked)}
-                        />
-                        <span>Показывать как демо в профиле</span>
-                      </label>
-                      <button
-                        type="button"
-                        className="btn-violet"
-                        disabled={uploading}
-                        onClick={handleUploadTrack}
-                      >
-                        {uploading ? "Очищаем метаданные..." : "Сохранить и очистить (15 с)"}
-                      </button>
-                    </div>
-                  ) : loadingTracks ? (
-                    <div className="skeleton-shimmer" style={{ height: 54, borderRadius: 16 }} />
-                  ) : tracks.length === 0 ? (
-                    <button type="button" className="btn-ghost" style={{ width: "100%" }} onClick={() => setShowUpload(true)}>
-                      <IconUpload size={16} />
-                      Загрузить первый трек
-                    </button>
-                  ) : (
-                    <div className="col" style={{ gap: 6, maxHeight: 150, overflowY: "auto" }}>
-                      {tracks.map((t) => {
-                        const active = selectedTrackId === t.id;
-                        return (
-                          <button
-                            key={t.id}
-                            type="button"
-                            onClick={() => {
-                              setSelectedTrackId(t.id);
-                              triggerHaptic("selection");
-                            }}
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "space-between",
-                              padding: "10px 12px",
-                              borderRadius: 14,
-                              border: active ? "1px solid var(--accent-b)" : "1px solid rgba(255,255,255,0.09)",
-                              background: active ? "rgba(106,223,255,0.14)" : "rgba(255,255,255,0.03)",
-                              textAlign: "left",
-                            }}
-                          >
-                            <div style={{ minWidth: 0 }}>
-                              <div className="truncate" style={{ fontSize: 13.5, fontWeight: 800 }}>{t.title}</div>
-                              <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>
-                                {t.genre} · {Math.round(t.durationSec || 0)} с · {t.winsCount} поб.
-                              </div>
-                            </div>
-                            {active && <IconCheck size={16} style={{ color: "var(--accent-b)", flexShrink: 0 }} />}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+                {user && (loadingTracks ? <div>Загружаем демки…</div> : showUpload ?
+                  <DemoEditor onBusy={setUploading} onCancel={tracks.length ? () => setShowUpload(false) : undefined}
+                    onSaved={saved => {
+                      setTracks(prev => [saved, ...prev.filter(t => t.id !== saved.id)]);
+                      setSelectedTrackId(playable(saved) ? saved.id : "");
+                      setShowUpload(false);
+                      setError(null);
+                    }} /> :
+                  <div className="col" style={{ gap: 9 }}>
+                    <div className="field-label">Демка для баттла</div>
+                    <DemoPicker tracks={tracks} value={selectedTrackId} onChange={id => { setSelectedTrackId(id); setError(null); }} />
+                    <button type="button" className="btn-ghost" disabled={busy} onClick={() => { setShowUpload(true); setError(null); }}>+ Добавить демку</button>
+                  </div>)}
 
                 {error && (
                   <div style={{ fontSize: 12.5, color: "var(--danger)", background: "rgba(255,93,115,0.12)", padding: "8px 12px", borderRadius: 12 }}>
@@ -461,12 +329,12 @@ export function MatchmakingModal({
                 <button
                   type="button"
                   className="cosmic-btn-radar"
-                  disabled={busy || uploading}
+                  disabled={busy || uploading || (!!user && (loadingTracks || !selectedTrackId))}
                   onClick={handleStart}
-                  style={{ width: "100%" }}
+                  style={{ width: "100%", display: showUpload ? "none" : undefined }}
                 >
                   <IconSwords size={18} />
-                  {busy
+                  {!user ? "Войти через Telegram" : busy
                     ? "Подбираем соперника..."
                     : mode === "friend_battle"
                       ? "Создать вызов и ссылку"

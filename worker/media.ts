@@ -315,7 +315,7 @@ export async function handleCoverMediaRequest(
     if (sub && sub.user_id !== user?.id) {
       const hiddenMatch = await env.DB.prepare(
         `SELECT id FROM matches
-         WHERE (sub_a_id = ? OR sub_b_id = ?)
+         WHERE (sub_a_id = ? OR sub_b_id = ?) AND (is_auto = 0 OR is_blind = 1)
            AND status IN ('listening','voting','closed','tie')
          LIMIT 1`
       )
@@ -344,11 +344,23 @@ export async function handleCoverMediaRequest(
 
     // Also guard artist_tracks covers when locked in an active blind match
     const trk = await env.DB.prepare(
-      `SELECT id, user_id FROM artist_tracks WHERE cover_key = ? LIMIT 1`
+      `SELECT id, user_id, is_public_demo, moderation_status FROM artist_tracks WHERE cover_key = ? LIMIT 1`
     )
       .bind(fullKey)
-      .first<{ id: string; user_id: string }>();
+      .first<{ id: string; user_id: string; is_public_demo: number; moderation_status: string }>();
+    if (!trk && !sub && fullKey.startsWith("covers/demo_")) {
+      const throne = await env.DB.prepare("SELECT id FROM king_throne WHERE champion_cover_key = ? LIMIT 1").bind(fullKey).first();
+      if (!throne) return Response.json({ error: "cover_not_found" }, { status: 404 });
+    }
     if (trk && trk.user_id !== user?.id) {
+      if (!sub && (!trk.is_public_demo || trk.moderation_status !== "approved")) {
+        const visible = await env.DB.prepare(
+          `SELECT 1 FROM matches WHERE (track_a_id = ? OR track_b_id = ?) AND (is_blind = 0 OR status = 'revealed')
+           UNION ALL SELECT 1 FROM friend_challenges WHERE challenger_track_id = ? AND is_blind = 0 AND status = 'open' AND expires_at > ?
+           UNION ALL SELECT 1 FROM king_throne WHERE champion_cover_key = ? LIMIT 1`
+        ).bind(trk.id, trk.id, trk.id, new Date().toISOString(), fullKey).first();
+        if (!visible) return Response.json({ error: "cover_private" }, { status: 403 });
+      }
       const blindMatch = await env.DB.prepare(
         `SELECT id FROM matches
          WHERE (track_a_id = ? OR track_b_id = ?)
@@ -371,7 +383,7 @@ export async function handleCoverMediaRequest(
         ? "image/webp"
         : "image/jpeg";
 
-  return serveR2WithRange(request, env.MEDIA, fullKey, ct, "public, max-age=3600");
+  return serveR2WithRange(request, env.MEDIA, fullKey, ct, "private, no-store");
 }
 
 export async function handleTrackPreviewMediaRequest(
@@ -403,7 +415,7 @@ export async function handleTrackPreviewMediaRequest(
 
   const isOwnerOrAdmin = user && (user.id === trk.user_id || isHostOrAdmin(user.role));
   if (!isOwnerOrAdmin) {
-    if (trk.is_public_demo !== 1 || trk.moderation_status !== "approved") {
+    if (trk.is_public_demo !== 1 || trk.clean_status !== "clean" || !trk.preview_key || trk.moderation_status !== "approved") {
       return Response.json({ error: "track_private" }, { status: 403 });
     }
     const blindMatch = await env.DB.prepare(
