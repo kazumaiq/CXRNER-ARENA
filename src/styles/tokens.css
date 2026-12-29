@@ -1,0 +1,57 @@
+:root {
+  /* Core CXRNER ARENA tokens */
+  --bg: #08060E;
+  --bg-deep: #050309;
+  --surface: #171122;
+  --surface-elevated: #201730;
+  --surface-glass: rgba(20, 15, 31, 0.72);
+  --surface-glass-strong: rgba(16, 12, 26, 0.86);
+
+  /* Signature split-vinyl accents */
+  --accent-a: #923DFF;
+  --accent-a-soft: rgba(146, 61, 255, 0.22);
+  --accent-a-glow: rgba(146, 61, 255, 0.38);
+  --accent-b: #6ADFFF;
+  --accent-b-soft: rgba(106, 223, 255, 0.2);
+  --accent-b-glow: rgba(106, 223, 255, 0.34);
+
+  /* Text & contrast */
+  --text-primary: #F8F7FC;
+  --text-secondary: #B9B2C9;
+  --text-muted: #8C84A1;
+  --cta-bg: #F4F2FA;
+  --cta-text: #08060E;
+
+  /* Status */
+  --live: #FF4D7D;
+  --ok: #5AF0B5;
+  --warn: #FFC261;
+  --danger: #FF5D73;
+  --rehearsal: #FFB020;
+
+  /* Directional glass rim highlight */
+  --rim: rgba(248, 247, 252, 0.14);
+  --rim-strong: rgba(248, 247, 252, 0.28);
+
+  /* Spacing & radii (4/8px rhythm) */
+  --pad-x: 16px;
+  --r-banner: 24px;
+  --r-card: 20px;
+  --r-btn: 16px;
+  --r-pill: 999px;
+  --tap-min: 44px;
+
+  /* Safe area & Telegram height */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --nav-h: 64px;
+  --app-max-w: 480px;
+  --tg-vh: 100dvh;
+
+  /* Motion */
+  --ease-glass: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 140ms;
+  --dur-nav: 250ms;
+  --dur-pair: 420ms;
+  --dur-reveal: 1550ms;
+}

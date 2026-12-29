@@ -1,0 +1,16 @@
+# Скопируйте в .dev.vars для локальной разработки (файл .dev.vars игнорируется git).
+# В production задавайте секреты через: wrangler secret put <NAME>
+
+TELEGRAM_BOT_TOKEN=replace-with-botfather-token
+TELEGRAM_WEBHOOK_SECRET=replace-with-random-secret-token
+SESSION_SECRET=replace-with-long-random-session-secret
+
+# Включайте ТОЛЬКО в локальной разработке. В production должно быть false.
+DEV_IMPERSONATION_ENABLED=true
+APP_ENV=development
+PUBLIC_BASE_URL=http://localhost:5173
+TRUSTED_JUDGE_IDS=
+HOST_TELEGRAM_IDS=
+CHANNEL_CHAT_ID=
+LIVE_STUDIO_API_URL=
+LIVE_STUDIO_API_TOKEN=

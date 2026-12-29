@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" fill="none" role="img" aria-label="CXRNER ARENA">
+  <defs>
+    <radialGradient id="bg-light" cx="68%" cy="46%" r="58%">
+      <stop offset="0%" stop-color="#923DFF" stop-opacity="0.48"/>
+      <stop offset="46%" stop-color="#6ADFFF" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#08060E" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="bc-a"><rect x="0" y="0" width="905" height="720"/></clipPath>
+    <clipPath id="bc-b"><rect x="915" y="0" width="365" height="720"/></clipPath>
+    <linearGradient id="bc-needle" x1="0" y1="60" x2="0" y2="660" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="30%" stop-color="#F8F7FC" stop-opacity="0.95"/>
+      <stop offset="70%" stop-color="#6ADFFF" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="720" fill="#08060E"/>
+  <rect width="1280" height="720" fill="url(#bg-light)"/>
+  <g clip-path="url(#bc-a)">
+    <circle cx="910" cy="360" r="280" fill="#171122" stroke="#923DFF" stroke-width="3" stroke-opacity="0.8"/>
+    <circle cx="910" cy="360" r="245" stroke="#F8F7FC" stroke-opacity="0.1"/>
+    <circle cx="910" cy="360" r="210" stroke="#923DFF" stroke-opacity="0.3"/>
+    <circle cx="910" cy="360" r="175" stroke="#F8F7FC" stroke-opacity="0.08"/>
+    <circle cx="910" cy="360" r="140" stroke="#923DFF" stroke-opacity="0.35"/>
+    <circle cx="910" cy="360" r="96" fill="#923DFF"/>
+    <text x="846" y="376" fill="#F8F7FC" font-family="Manrope, system-ui, sans-serif" font-size="44" font-weight="800" text-anchor="middle">A</text>
+  </g>
+  <g clip-path="url(#bc-b)">
+    <circle cx="910" cy="360" r="280" fill="#0E1D2B" stroke="#6ADFFF" stroke-width="3" stroke-opacity="0.85"/>
+    <circle cx="910" cy="360" r="245" stroke="#F8F7FC" stroke-opacity="0.1"/>
+    <circle cx="910" cy="360" r="210" stroke="#6ADFFF" stroke-opacity="0.3"/>
+    <circle cx="910" cy="360" r="175" stroke="#F8F7FC" stroke-opacity="0.08"/>
+    <circle cx="910" cy="360" r="140" stroke="#6ADFFF" stroke-opacity="0.35"/>
+    <circle cx="910" cy="360" r="96" fill="#6ADFFF"/>
+    <text x="974" y="376" fill="#08060E" font-family="Manrope, system-ui, sans-serif" font-size="44" font-weight="800" text-anchor="middle">B</text>
+  </g>
+  <rect x="908" y="40" width="4" height="640" rx="2" fill="url(#bc-needle)"/>
+  <text x="92" y="290" fill="#B9B2C9" font-family="Manrope, system-ui, sans-serif" font-size="24" font-weight="600" letter-spacing="0.24em">CXRNER MUSIC · BISHKEK</text>
+  <text x="92" y="388" fill="#F8F7FC" font-family="Manrope, system-ui, sans-serif" font-size="88" font-weight="800" letter-spacing="-0.03em">CXRNER</text>
+  <text x="92" y="468" fill="#F8F7FC" font-family="Manrope, system-ui, sans-serif" font-size="88" font-weight="800" letter-spacing="-0.03em" opacity="0.82">ARENA</text>
+  <text x="92" y="532" fill="#B9B2C9" font-family="Manrope, system-ui, sans-serif" font-size="28" font-weight="500">Слушай вслепую · Выбирай звук</text>
+</svg>

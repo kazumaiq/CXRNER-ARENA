@@ -1,0 +1,60 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cxrner-arena",
+  "main": "./worker/index.ts",
+  "compatibility_date": "2026-12-29",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "not_found_handling": "single-page-application",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/ws/*", "/telegram/*", "/media/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cxrner-arena-db",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "MEDIA"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "LIVE_ROOM",
+        "class_name": "LiveRoomDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["LiveRoomDO"]
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  },
+  "vars": {
+    "APP_ENV": "production",
+    "TIMEZONE": "Asia/Bishkek",
+    "DEV_IMPERSONATION_ENABLED": "false",
+    "PUBLIC_BASE_URL": "https://cxrner-arena.workers.dev",
+    "REJECTED_RETENTION_DAYS": "30",
+    "MAX_SOURCE_MB": "50",
+    "MAX_PREVIEW_SECONDS": "60",
+    "LISTEN_THRESHOLD_SECONDS": "10",
+    "AUTH_MAX_AGE_SECONDS": "86400"
+  }
+}

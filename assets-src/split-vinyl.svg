@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none" role="img" aria-label="Split Vinyl A/B">
+  <defs>
+    <clipPath id="half-a">
+      <rect x="0" y="0" width="253" height="512"/>
+    </clipPath>
+    <clipPath id="half-b">
+      <rect x="259" y="0" width="253" height="512"/>
+    </clipPath>
+    <radialGradient id="vinyl-a" cx="38%" cy="32%" r="72%">
+      <stop offset="0%" stop-color="#2B1948"/>
+      <stop offset="48%" stop-color="#150C25"/>
+      <stop offset="85%" stop-color="#0B0714"/>
+      <stop offset="100%" stop-color="#241240"/>
+    </radialGradient>
+    <radialGradient id="vinyl-b" cx="62%" cy="32%" r="72%">
+      <stop offset="0%" stop-color="#15354A"/>
+      <stop offset="48%" stop-color="#0C1C29"/>
+      <stop offset="85%" stop-color="#070E16"/>
+      <stop offset="100%" stop-color="#113447"/>
+    </radialGradient>
+    <linearGradient id="rim-a" x1="40" y1="60" x2="256" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F8F7FC" stop-opacity="0.85"/>
+      <stop offset="30%" stop-color="#923DFF" stop-opacity="0.9"/>
+      <stop offset="70%" stop-color="#923DFF" stop-opacity="0.2"/>
+      <stop offset="100%" stop-color="#E5D6FF" stop-opacity="0.65"/>
+    </linearGradient>
+    <linearGradient id="rim-b" x1="472" y1="60" x2="256" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F8F7FC" stop-opacity="0.85"/>
+      <stop offset="30%" stop-color="#6ADFFF" stop-opacity="0.9"/>
+      <stop offset="70%" stop-color="#6ADFFF" stop-opacity="0.2"/>
+      <stop offset="100%" stop-color="#D4F5FF" stop-opacity="0.65"/>
+    </linearGradient>
+    <linearGradient id="sheen-a" x1="70" y1="90" x2="260" y2="390" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C796FF" stop-opacity="0.34"/>
+      <stop offset="45%" stop-color="#923DFF" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="sheen-b" x1="442" y1="90" x2="252" y2="390" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#B5F1FF" stop-opacity="0.34"/>
+      <stop offset="45%" stop-color="#6ADFFF" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="needle-grad" x1="0" y1="16" x2="0" y2="496" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.1"/>
+      <stop offset="20%" stop-color="#F8F7FC" stop-opacity="0.95"/>
+      <stop offset="50%" stop-color="#DCE8FF" stop-opacity="1"/>
+      <stop offset="80%" stop-color="#F8F7FC" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.1"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Left Half A (Ultraviolet) -->
+  <g clip-path="url(#half-a)">
+    <circle cx="256" cy="256" r="222" fill="url(#vinyl-a)" stroke="url(#rim-a)" stroke-width="2.5"/>
+    <circle cx="256" cy="256" r="204" stroke="#923DFF" stroke-opacity="0.22" stroke-width="1"/>
+    <circle cx="256" cy="256" r="190" stroke="#F8F7FC" stroke-opacity="0.08" stroke-width="0.9"/>
+    <circle cx="256" cy="256" r="176" stroke="#923DFF" stroke-opacity="0.18" stroke-width="1"/>
+    <circle cx="256" cy="256" r="162" stroke="#F8F7FC" stroke-opacity="0.07" stroke-width="0.9"/>
+    <circle cx="256" cy="256" r="148" stroke="#923DFF" stroke-opacity="0.2" stroke-width="1"/>
+    <circle cx="256" cy="256" r="134" stroke="#F8F7FC" stroke-opacity="0.08" stroke-width="0.9"/>
+    <circle cx="256" cy="256" r="120" stroke="#923DFF" stroke-opacity="0.24" stroke-width="1"/>
+    <circle cx="256" cy="256" r="106" stroke="#F8F7FC" stroke-opacity="0.1" stroke-width="0.9"/>
+    <path d="M52 210 A208 208 0 0 1 256 48 L256 172 A84 84 0 0 0 174 238 Z" fill="url(#sheen-a)"/>
+    <circle cx="256" cy="256" r="76" fill="#923DFF"/>
+    <circle cx="256" cy="256" r="76" fill="url(#sheen-a)"/>
+    <circle cx="256" cy="256" r="66" stroke="#F8F7FC" stroke-opacity="0.35" stroke-width="1"/>
+    <text x="206" y="266" fill="#F8F7FC" font-family="Manrope, system-ui, sans-serif" font-size="30" font-weight="800" text-anchor="middle">A</text>
+    <circle cx="256" cy="256" r="16" fill="#08060E" stroke="#F8F7FC" stroke-opacity="0.7" stroke-width="2"/>
+  </g>
+
+  <!-- Right Half B (Ice Cyan) -->
+  <g clip-path="url(#half-b)">
+    <circle cx="256" cy="256" r="222" fill="url(#vinyl-b)" stroke="url(#rim-b)" stroke-width="2.5"/>
+    <circle cx="256" cy="256" r="204" stroke="#6ADFFF" stroke-opacity="0.22" stroke-width="1"/>
+    <circle cx="256" cy="256" r="190" stroke="#F8F7FC" stroke-opacity="0.08" stroke-width="0.9"/>
+    <circle cx="256" cy="256" r="176" stroke="#6ADFFF" stroke-opacity="0.18" stroke-width="1"/>
+    <circle cx="256" cy="256" r="162" stroke="#F8F7FC" stroke-opacity="0.07" stroke-width="0.9"/>
+    <circle cx="256" cy="256" r="148" stroke="#6ADFFF" stroke-opacity="0.2" stroke-width="1"/>
+    <circle cx="256" cy="256" r="134" stroke="#F8F7FC" stroke-opacity="0.08" stroke-width="0.9"/>
+    <circle cx="256" cy="256" r="120" stroke="#6ADFFF" stroke-opacity="0.24" stroke-width="1"/>
+    <circle cx="256" cy="256" r="106" stroke="#F8F7FC" stroke-opacity="0.1" stroke-width="0.9"/>
+    <path d="M460 210 A208 208 0 0 0 256 48 L256 172 A84 84 0 0 1 338 238 Z" fill="url(#sheen-b)"/>
+    <circle cx="256" cy="256" r="76" fill="#6ADFFF"/>
+    <circle cx="256" cy="256" r="76" fill="url(#sheen-b)"/>
+    <circle cx="256" cy="256" r="66" stroke="#08060E" stroke-opacity="0.28" stroke-width="1"/>
+    <text x="306" y="266" fill="#08060E" font-family="Manrope, system-ui, sans-serif" font-size="30" font-weight="800" text-anchor="middle">B</text>
+    <circle cx="256" cy="256" r="16" fill="#08060E" stroke="#F8F7FC" stroke-opacity="0.7" stroke-width="2"/>
+  </g>
+
+  <!-- Silver Needle Seam -->
+  <rect x="254.5" y="16" width="3" height="480" rx="1.5" fill="url(#needle-grad)"/>
+  <circle cx="256" cy="256" r="5" fill="#F8F7FC"/>
+</svg>

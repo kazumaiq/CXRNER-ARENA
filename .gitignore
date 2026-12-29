@@ -1,0 +1,28 @@
+# Dependencies
+node_modules
+.pnp
+.pnp.js
+
+# Build & Wrangler
+dist
+.wrangler
+worker-configuration.d.ts.bak
+
+# Secrets & local env
+.dev.vars
+.env
+.env.local
+.env.*.local
+
+# Test & Playwright artifacts
+playwright-report
+test-results
+coverage
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Generated temp references (never bundle)
+references/
