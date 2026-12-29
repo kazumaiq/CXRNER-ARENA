@@ -9,7 +9,7 @@ import { shareTelegramUrl, triggerHaptic } from "../lib/telegram";
 import { IconCheck, IconClose, IconCopy, IconShare, IconSwords } from "./Icons";
 
 const MODES: Array<{ id: GameMode; label: string; desc: string }> = [
-  { id: "quick_battle", label: "Quick Battle", desc: "Быстрая авто-дуэль 24/7" },
+  { id: "quick_battle", label: "Quick Battle", desc: "Дуэль со случайным соперником" },
   { id: "ranked_battle", label: "Ranked MMR", desc: "Рейтинг, дивизионы и серии" },
   { id: "blind_listening", label: "Blind Listening", desc: "Имена скрыты до финала" },
   { id: "king_of_arena", label: "King of Arena", desc: "Вызов чемпиону трона" },
@@ -165,7 +165,7 @@ export function MatchmakingModal({
                   {targetUserName ? `Вызов для ${targetUserName}` : "Найти соперника"}
                 </div>
                 <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-                  Автоматический подбор 24/7 без ожидания админа
+                  Выбери режим и демку для баттла
                 </div>
               </div>
               <button

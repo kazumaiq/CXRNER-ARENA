@@ -1,9 +1,8 @@
 import { QuestList } from "../components/QuestList";
-import { ArenaHero } from "../components/ArenaHero";
+import { ArenaBoard } from "../components/ArenaBoard";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
-  GAME_MODE_SHORT_RU,
   type ActivityFeedDTO,
   type GameMode,
   type QuestDTO,
@@ -14,7 +13,6 @@ import {
   IconChevronRight,
   IconCrown,
   IconFlame,
-  IconPlay,
   IconSpark,
   IconTrophy,
 } from "../components/Icons";
@@ -22,25 +20,6 @@ import { MatchmakingModal } from "../components/MatchmakingModal";
 import { apiFetch } from "../lib/api";
 import { useApp } from "../lib/appContext";
 import { triggerHaptic } from "../lib/telegram";
-import { formatCountdown } from "../lib/time";
-
-interface ActiveBattleItem {
-  matchId: string;
-  eventId: string;
-  eventTitle: string;
-  gameMode: GameMode;
-  roundLabel: string;
-  status: string;
-  votingClosesAt: string | null;
-  isBlind: boolean;
-  isMine: boolean;
-  votesCount: number;
-  pctA: number | null;
-  pctB: number | null;
-  sideA: { name: string; title: string; genre: string; coverUrl: string | null };
-  sideB: { name: string; title: string; genre: string; coverUrl: string | null };
-}
-
 interface SeasonResp {
   season: { id: string; number: number; title: string; subtitle: string; endsAt: string } | null;
   stats: { searching: number; activeBattles: number; players: number };
@@ -68,12 +47,10 @@ const MODE_CARDS: Array<{
 ];
 
 export function HomePage() {
-  const { user, authLoading, setAmbientMode, triggerCelebration, refreshMe } = useApp();
+  const { user, setAmbientMode, triggerCelebration, refreshMe } = useApp();
   const navigate = useNavigate();
 
   const [seasonInfo, setSeasonInfo] = useState<SeasonResp | null>(null);
-  const [battles, setBattles] = useState<ActiveBattleItem[]>([]);
-  const [battleState, setBattleState] = useState<"pending" | "ready" | "error">("pending");
   const [quests, setQuests] = useState<QuestDTO[]>([]);
   const [feed, setFeed] = useState<ActivityFeedDTO[]>([]);
   const [king, setKing] = useState<KingResp["throne"]>(null);
@@ -83,16 +60,6 @@ export function HomePage() {
   const [mmMode, setMmMode] = useState<GameMode>("quick_battle");
   const [claimingId, setClaimingId] = useState<string | null>(null);
   const [, setTick] = useState(0);
-
-  const refreshBattles = useCallback(async () => {
-    try {
-      const result = await apiFetch<{ battles: ActiveBattleItem[] }>("/api/battles/active?status=live");
-      setBattles(result.battles);
-      setBattleState("ready");
-    } catch {
-      setBattleState("error");
-    }
-  }, []);
 
   const loadData = useCallback(async () => {
     const [sRes, qRes, fRes, kRes] = await Promise.allSettled([
@@ -119,20 +86,6 @@ export function HomePage() {
     const timer = window.setInterval(() => setTick((t) => t + 1), 1000);
     return () => window.clearInterval(timer);
   }, [setAmbientMode, loadData]);
-
-  useEffect(() => {
-    if (authLoading) return;
-    const refresh = () => {
-      if (!document.hidden) void refreshBattles();
-    };
-    refresh();
-    const id = window.setInterval(refresh, 30_000);
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      window.clearInterval(id);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [refreshBattles, user?.id, authLoading]);
 
   const openMatchmaker = (mode: GameMode) => {
     triggerHaptic("light");
@@ -161,32 +114,13 @@ export function HomePage() {
     }
   };
 
-  const featured = battles.find((b) => b.status === "voting" || b.status === "listening");
-  const myBattles = battles.filter((b) => b.isMine);
   const dailyQuests = quests.filter((q) => q.scope === "daily").slice(0, 3);
 
   return (
     <AppShell>
       <div className="col" style={{ gap: 20, paddingBottom: 16 }}>
-        <ArenaHero
-          key={(featured?.matchId ?? "lobby") + ":" + (user?.id ?? "guest")}
-          featured={featured}
-          state={battleState}
-          retry={refreshBattles}
-          openMatchmaker={openMatchmaker}
-          searching={queueCount > 0}
-          stats={seasonInfo?.stats}
-        />
-
-        {/* Queue Radar & My Active Battles */}
-        {(queueCount > 0 || myBattles.length > 0) && (
-          <section id="arena-queue" className="col" style={{ gap: 10 }}>
-            <div className="section-head">
-              <h2 className="section-title">Твои баттлы</h2>
-              <Link to="/battles" className="section-link">
-                Все <IconChevronRight size={14} />
-              </Link>
-            </div>
+        <ArenaBoard key={user?.id ?? "guest"} openMatchmaker={openMatchmaker} searching={queueCount > 0} stats={seasonInfo?.stats}/>
+        <section id="arena-queue" hidden={queueCount === 0}>
             {queueCount > 0 && (
               <div
                 className="liquid-glass--b"
@@ -213,82 +147,7 @@ export function HomePage() {
                 </button>
               </div>
             )}
-            {myBattles.map((b) => (
-              <Link
-                key={b.matchId}
-                to={`/match/${b.matchId}`}
-                className="liquid-glass--a"
-                style={{ padding: "13px 14px", borderRadius: 20, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}
-              >
-                <div style={{ minWidth: 0 }}>
-                  <div className="row" style={{ gap: 6, marginBottom: 4 }}>
-                    <span className="pill pill--live" style={{ height: 20, fontSize: 10 }}>ТВОЯ ДУЭЛЬ</span>
-                    <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>{GAME_MODE_SHORT_RU[b.gameMode]}</span>
-                  </div>
-                  <div className="truncate" style={{ fontSize: 14.5, fontWeight: 800 }}>
-                    {b.sideA.name} vs {b.sideB.name}
-                  </div>
-                  <div className="tabular" style={{ fontSize: 11.5, color: "var(--accent-b)", marginTop: 2 }}>
-                    {b.votingClosesAt ? `Осталось ${formatCountdown(b.votingClosesAt)}` : b.status}
-                  </div>
-                </div>
-                <span className="btn-milky" style={{ minHeight: 38, padding: "0 14px", fontSize: 12.5, flexShrink: 0 }}>
-                  Открыть
-                </span>
-              </Link>
-            ))}
-          </section>
-        )}
-
-        {battles.length > 0 && (
-          <section className="col" style={{ gap: 10 }}>
-            <div className="section-head">
-              <h2 className="section-title">Баттлы арены</h2>
-              <Link to="/battles" className="section-link">Все <IconChevronRight size={14} /></Link>
-            </div>
-            <div className="col" style={{ gap: 10 }}>
-              {battles.slice(0, 4).map((b) => (
-                <Link
-                  key={b.matchId}
-                  to={`/match/${b.matchId}`}
-                  className="cosmic-card-chamfer"
-                  style={{ padding: "14px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}
-                >
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div className="row" style={{ gap: 6, marginBottom: 5 }}>
-                      <span className={`pill ${b.isBlind ? "pill--b" : "pill--a"}`} style={{ height: 20, fontSize: 10 }}>
-                        {GAME_MODE_SHORT_RU[b.gameMode]}
-                      </span>
-                      <span className="tabular" style={{ fontSize: 11, color: "var(--text-secondary)" }}>
-                        {b.votingClosesAt ? formatCountdown(b.votingClosesAt) : b.roundLabel}
-                      </span>
-                    </div>
-                    <div className="truncate" style={{ fontSize: 14.5, fontWeight: 800 }}>
-                      {b.sideA.name} <span style={{ color: "var(--text-muted)", fontWeight: 700 }}>vs</span> {b.sideB.name}
-                    </div>
-                    <div className="truncate" style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 2 }}>
-                      {b.sideA.title} · {b.sideB.title}
-                    </div>
-                  </div>
-                  <div
-                    style={{
-                      width: 42,
-                      height: 42,
-                      borderRadius: "50%",
-                      background: "rgba(246,245,251,0.12)",
-                      border: "1px solid rgba(255,255,255,0.22)",
-                      display: "grid",
-                      placeItems: "center",
-                      flexShrink: 0,
-                    }}
-                  >
-                    <IconPlay size={16} />
-                  </div>
-                </Link>
-              ))}
-            </div>
-          </section>
-        )}
+        </section>
 
         {/* 8 Game Modes Carousel */}
         <section className="col" style={{ gap: 10 }}>

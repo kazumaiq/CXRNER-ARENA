@@ -1,3 +1,5 @@
+import { finishAccess, canRespond, type FinishCommand, type FinishRequest } from "./finish";
+import { dispatchGameNotification } from "./notifications";
 import { DurableObject } from "cloudflare:workers";
 import type {
   GameMode,
@@ -158,6 +160,13 @@ export class LiveRoomDO extends DurableObject<Env> {
           rehearsal_win_reason TEXT,
           rehearsal_sim_a INTEGER NOT NULL DEFAULT 0,
           rehearsal_sim_b INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS room_finish (
+          match_id TEXT NOT NULL,
+          voting_round INTEGER NOT NULL,
+          sender TEXT NOT NULL,
+          request_id TEXT NOT NULL,
+          PRIMARY KEY (match_id,voting_round)
         );
         CREATE TABLE IF NOT EXISTS room_votes (
           match_id TEXT NOT NULL,
@@ -791,6 +800,7 @@ export class LiveRoomDO extends DurableObject<Env> {
       stateVersion: meta.state_version,
       serverTimeMs: Date.now(),
       presenceCount: this.getPresenceCount(),
+      finish: isRehearsal ? null : this.finishInfo(match, att),
       hasFullControl: isPrivileged,
     };
   }
@@ -982,6 +992,12 @@ export class LiveRoomDO extends DurableObject<Env> {
           .bind(newId("flg"), match.id, actor.telegramId, actor.userId, ipHash, `${recentVotes} голосов за минуту`, now)
           .run();
       }
+    }
+
+    // A finish could have arrived while awaiting anti-abuse checks.
+    if (!isRehearsal && match.is_auto && (this.closing.has(match.id) || this.published(match) ||
+        (effectiveClosesAt && Date.parse(effectiveClosesAt) <= Date.now()))) {
+      return { ok:false, status:409, error:"voting_closed", message:"Голосование закрыто" };
     }
 
     // Atomic deduplication via SQLite PRIMARY KEY inside serialized DO
@@ -1286,7 +1302,90 @@ export class LiveRoomDO extends DurableObject<Env> {
     return { ok: true, snapshot: snap };
   }
 
-  private async publishMatchInternal(
+  private closing = new Set<string>();
+
+  private pendingFinish(match: MatchDbRow) {
+    return this.ctx.storage.sql.exec<FinishRequest>(
+      "SELECT sender, request_id FROM room_finish WHERE match_id = ? AND voting_round = ?",
+      match.id, match.voting_round
+    ).toArray()[0];
+  }
+
+  private finishInfo(match: MatchDbRow, viewer: WsAttachment | null): MatchSnapshotDTO["finish"] {
+    const access = finishAccess(match, viewer);
+    if (!access) return null;
+    const pending = access.opponent ? this.pendingFinish(match) : undefined;
+    return {
+      admin: access.admin, participant: !!access.opponent,
+      requestId: pending?.request_id ?? null,
+      state: !pending ? "idle" : pending.sender === viewer?.userId ? "sent" : "received",
+    };
+  }
+
+  async earlyFinish(eventId: string, matchId: string, actor: RoomActor, command: FinishCommand) {
+    const conflict = { ok: false, status: 409, error: "finish_changed", message: "Состояние дуэли изменилось. Обновляем данные." } as const;
+    const denied = { ok: false, status: 403, error: "finish_denied", message: "Недостаточно прав для этого действия" } as const;
+    const match = await this.loadMatchRow(eventId, matchId);
+    if (!match || match.id !== matchId || match.voting_round !== command.round ||
+        match.status !== "voting" || this.closing.has(matchId) || this.published(match)) return conflict;
+    const access = finishAccess(match, actor);
+    if (!access) return denied;
+    const admin = command.action === "admin";
+    if (admin && !access.admin) return denied;
+    if (!admin) {
+      if (!access.opponent) return denied;
+      if (!canRespond(this.pendingFinish(match), actor.userId, access.opponent, command)) return conflict;
+    }
+    // Do not yield between checking a request and changing it or locking the result.
+    if (admin || command.action === "accept") {
+      if (!command.confirmed) return conflict;
+      return this.publishMatchInternal(eventId, match, false, actor, null,
+        admin ? "Досрочно по решению администратора" : "Досрочно по согласию обоих артистов", false);
+    }
+
+    const requestId = command.requestId || newId("finish");
+    if (command.action === "request") {
+      this.ctx.storage.sql.exec(
+        "INSERT INTO room_finish (match_id,voting_round,sender,request_id) VALUES (?,?,?,?)",
+        match.id, match.voting_round, actor.userId, requestId
+      );
+    } else {
+      this.ctx.storage.sql.exec("DELETE FROM room_finish WHERE match_id=? AND request_id=?", match.id, requestId);
+    }
+    this.bumpVersion();
+    const asking = command.action === "request";
+    this.ctx.waitUntil(dispatchGameNotification(this.env, {
+      userId: access.opponent!, kind: "finish_request",
+      title: asking ? "Завершить дуэль досрочно?" :
+        command.action === "withdraw" ? "Соперник отозвал предложение" : "Соперник отклонил предложение",
+      body: asking ? "Соперник предлагает подвести итог по текущим голосам. Пока ты не согласишься, голосование продолжается."
+        : "Голосование продолжается до конца таймера.",
+      actionUrl: "/match/" + match.id, actionLabel: asking ? "Ответить" : "Открыть дуэль",
+      dedupKey: "finish:" + requestId + ":" + command.action,
+    }));
+    await this.logAudit(eventId, matchId, actor, "finish_" + command.action, null, { requestId, round: command.round });
+    this.ctx.waitUntil(this.broadcastSnapshot(eventId, match.id, false));
+    return { ok: true, snapshot: await this.getSnapshot(eventId, match.id, false, actor) } as const;
+  }
+
+  private published(match: MatchDbRow) {
+    return !!this.ctx.storage.sql.exec("SELECT key FROM room_idempotency WHERE key=?",
+      `closed:${match.id}:r${match.voting_round}`).toArray()[0];
+  }
+
+  private async publishMatchInternal(...args: Parameters<LiveRoomDO["commitResult"]>) {
+    const [,match,rehearsal,actor,,,override] = args;
+    if (rehearsal || !match.is_auto || override) return this.commitResult(...args);
+    if (this.closing.has(match.id)) {
+      return { ok: false, status: 409, error: "closing", message: "Подводим итоги дуэли" } as const;
+    }
+    if (this.published(match)) return { ok:true, snapshot: await this.getSnapshot(match.event_id, match.id, false, actor) } as const;
+    this.closing.add(match.id);
+    try { return await this.commitResult(...args); }
+    finally { this.closing.delete(match.id); }
+  }
+
+  private async commitResult(
     eventId: string,
     match: MatchDbRow,
     isRehearsal: boolean,
@@ -1379,6 +1478,9 @@ export class LiveRoomDO extends DurableObject<Env> {
       }
     }
 
+    if (match.is_auto && reason?.startsWith("Досрочно") && finalReason !== reason) {
+      finalReason = reason + ". " + finalReason;
+    }
     if (isRehearsal) {
       this.ctx.storage.sql.exec(
         `UPDATE room_meta SET scene = 'reveal', rehearsal_status = 'revealed',
@@ -1395,14 +1497,21 @@ export class LiveRoomDO extends DurableObject<Env> {
     const now = nowUtcIso();
     const winnerSubId = winnerSide === "A" ? match.sub_a_id : winnerSide === "B" ? match.sub_b_id : null;
 
-    await this.env.DB.prepare(
+    const committed = await this.env.DB.prepare(
       `UPDATE matches
        SET status = 'revealed', scene = 'reveal', winner_side = ?, winner_sub_id = ?,
            win_reason = ?, score_json = ?, voting_closes_at = NULL, published_at = ?, updated_at = ?
-       WHERE id = ?`
+       WHERE id = ? AND voting_round = ? AND (status <> 'revealed' OR ? = 1)`
     )
-      .bind(winnerSide, winnerSubId, finalReason, JSON.stringify(score), now, now, match.id)
+      .bind(winnerSide, winnerSubId, finalReason, JSON.stringify(score), now, now, match.id, effectiveRound, isManualOverride ? 1 : 0)
       .run();
+    if (!committed.meta.changes) return { ok:true, snapshot:await this.getSnapshot(eventId, match.id, false, actor) };
+    if (match.is_auto) {
+      this.ctx.storage.sql.exec("INSERT OR IGNORE INTO room_idempotency VALUES (?, ?, ?)",
+        `closed:${match.id}:r${effectiveRound}`, "{}", now);
+      this.ctx.storage.sql.exec("DELETE FROM room_finish WHERE match_id=?", match.id);
+      await this.ctx.storage.deleteAlarm();
+    }
 
     // Advance winner to next bracket match idempotently
     if (winnerSide !== "TIE" && match.next_match_id && match.next_match_slot) {

@@ -7,13 +7,15 @@ import { useAudioEngine } from "../lib/audioEngine";
 import { triggerHaptic } from "../lib/telegram";
 import { useLiveRoom } from "../lib/useLiveRoom";
 import { BrandMark } from "./BrandMark";
-import { IconChevronRight, IconPause, IconPlay, IconShare, IconSwords, IconUsers } from "./Icons";
+import { IconPause, IconPlay, IconShare, IconSwords, IconUsers } from "./Icons";
 import { PosterModal } from "./PosterModal";
 
 type Side = "A" | "B";
 type Pair = Pick<MatchSnapshotDTO, "matchId" | "eventId">;
 type HeroProps = {
   featured?: Pair;
+  counter?: string;
+  onFinished?: () => void;
   state: "pending" | "ready" | "error";
   retry: () => void;
   openMatchmaker: (mode: GameMode) => void;
@@ -142,9 +144,12 @@ export function DuelStage({ match, headline, onSelect }: {
   );
 }
 
-function Featured({ pair }: { pair: Pair }) {
+function Featured({ pair, counter, onFinished }: { pair: Pair; counter?: string; onFinished?: () => void }) {
   const { snapshot, serverOffsetMs, error, refresh } = useLiveRoom(pair);
   const [poster, setPoster] = useState(false);
+  useEffect(() => {
+    if (snapshot?.status === "revealed") onFinished?.();
+  }, [snapshot?.status,onFinished]);
   if (!snapshot || snapshot.matchId !== pair.matchId) {
     return <div className="arena-loading" role="status">
       {error ? <button className="arena-action" onClick={() => void refresh()}>Повторить загрузку</button> : "Загружаем пару…"}
@@ -155,15 +160,21 @@ function Featured({ pair }: { pair: Pair }) {
   const voting = snapshot.status === "voting" && !(remaining <= 0);
   const listening = snapshot.status === "listening";
   const result = snapshot.status === "revealed";
-  const votes = snapshot.liveAudiencePct;
+  const votes = result && snapshot.scores ? {
+    a: snapshot.scores.audiencePctA, b: snapshot.scores.audiencePctB,
+    total: snapshot.scores.audienceA + snapshot.scores.audienceB,
+  } : snapshot.liveAudiencePct;
   return (
     <>
       <div className="arena-status">
-        {voting || listening ? <><i /> LIVE <span> / </span>{voting && Number.isFinite(remaining) ? timeLeft(remaining) : voting ? "Голосование" : "Прослушивание"}</>
+        <span>{counter}</span>
+        {voting || listening ? <>{voting && Number.isFinite(remaining) ? "Осталось " + timeLeft(remaining) : voting ? "Голосование" : "Прослушивание"}</>
           : result ? "Итоги" : "Голосование закрыто"}
       </div>
-      <DuelStage match={snapshot} headline="БАТТЛ ДНЯ" />
+      <DuelStage match={snapshot} headline={GAME_MODE_SHORT_RU[snapshot.gameMode].toUpperCase()} />
       <div className="arena-score">
+        {result && <strong className="board-verdict">{snapshot.winnerSide === "TIE" ? "Ничья" :
+          "Победитель · " + ((snapshot.winnerSide === "A" ? snapshot.revealA : snapshot.revealB)?.artistName || snapshot.winnerSide)}</strong>}
         {votes && votes.total > 0 ? <>
           <div className="arena-tally">
             {votes.a}%<div><span style={{ width: votes.a + "%" }} /></div><b>{votes.b}%</b>
@@ -173,7 +184,7 @@ function Featured({ pair }: { pair: Pair }) {
       </div>
       <div className="arena-actions">
         <Link className="arena-action" to={"/match/" + pair.matchId}>
-          {result ? "Смотреть итоги" : voting && !snapshot.userVote ? "Голосовать" : "Открыть баттл"} <span>→</span>
+          {result ? "Смотреть итоги" : snapshot.finish?.participant ? "Моя дуэль" : voting && !snapshot.userVote ? "Голосовать" : "Открыть баттл"} <span>→</span>
         </Link>
         <button className="arena-share" type="button" aria-label="Поделиться постером" onClick={() => setPoster(true)}>
           <IconShare size={23} />
@@ -184,28 +195,27 @@ function Featured({ pair }: { pair: Pair }) {
   );
 }
 
-export function ArenaHero({ featured, state, retry, openMatchmaker, searching, stats }: HeroProps) {
+export function ArenaHero({ featured, state, retry, openMatchmaker, searching, stats, counter, onFinished }: HeroProps) {
   return (
     <section className="arena-feature" aria-label="Музыкальные дуэли">
       <div className="arena-space" aria-hidden="true" />
-      {featured ? <Featured pair={featured} /> : <>
+      {featured ? <Featured pair={featured} counter={counter} onFinished={onFinished} /> : <>
         <div className="arena-status">CXRNER <span> / </span> 1 VS 1</div>
         <h1 className="arena-heading">{searching ? "В ПОИСКЕ" : "ТВОЙ ХОД"}</h1>
         <div className="arena-idol"><BrandMark compact size={230} /></div>
         <p className="arena-invite" role="status">
           {searching ? "Ищем соперника для твоего трека" : state === "pending" ? "Загружаем арену…" :
             state === "error" ? <button onClick={retry}>Нет связи с ареной · Повторить</button> :
-            "Выбери трек и вызови соперника на баттл"}
+            "Открытых дуэлей пока нет. Начни свою!"}
         </p>
       </>}
-      <div className="arena-start">
-        <button className={featured ? "arena-challenge" : "arena-action"} type="button"
+      {!featured && <div className="arena-start">
+        <button className="arena-action" type="button"
           onClick={() => searching ? document.getElementById("arena-queue")?.scrollIntoView({ block: "center" }) : openMatchmaker("quick_battle")}>
-          {featured ? <><BrandMark compact size={86} /><span>{searching ? "Поиск идёт" : "Начать баттл"}<small>{searching ? "К очереди" : "Найти соперника"}</small></span><IconChevronRight /></> :
-            <><IconSwords /> {searching ? "К очереди" : "Найти соперника"}</>}
+          <IconSwords /> {searching ? "К очереди" : "Найти соперника"}
         </button>
-        {!featured && <button className="arena-friend" onClick={() => openMatchmaker("friend_battle")}><IconUsers /> Вызвать друга</button>}
-      </div>
+        <button className="arena-friend" onClick={() => openMatchmaker("friend_battle")}><IconUsers /> Вызвать друга</button>
+      </div>}
       {stats && !featured && <div className="arena-stats">
         <span><b>{stats.players}</b>Артистов</span><span><b>{stats.searching}</b>В поиске</span><span><b>{stats.activeBattles}</b>Дуэлей</span>
       </div>}

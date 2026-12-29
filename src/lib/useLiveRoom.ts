@@ -138,7 +138,7 @@ export function useLiveRoom({ eventId, matchId, rehearsal = false, stage = false
 
   const applyLocalSnapshot = useCallback((next: MatchSnapshotDTO | null) => {
     if (!next) return;
-    setSnapshot(next);
+    setSnapshot(prev => prev?.matchId === next.matchId && prev.stateVersion > next.stateVersion ? prev : next);
     setServerOffsetMs(next.serverTimeMs - Date.now());
   }, []);
 

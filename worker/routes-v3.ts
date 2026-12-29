@@ -113,14 +113,30 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
   app.get("/api/battles/active", async (c) => {
     const mode = c.req.query("mode");
     const status = c.req.query("status") || "live"; // live | revealed | all
-    const includeSandbox = c.req.query("sandbox") === "1" && isHostOrAdmin(c.get("user")?.role ?? "listener");
+    const arena = c.req.query("scope") === "artists";
+    const requested = Number(c.req.query("page"));
+    const page = Number.isSafeInteger(requested * 40) && Number.isInteger(requested) && requested > 0 ? requested : 0;
+    const perPage = arena ? 24 : 40;
+    const includeSandbox = !arena && c.req.query("sandbox") === "1" && isHostOrAdmin(c.get("user")?.role ?? "listener");
     const user = c.get("user");
 
     const where: string[] = [];
     const binds: unknown[] = [];
 
     if (!includeSandbox) where.push("m.is_sandbox = 0");
-    if (status === "live") where.push("m.status IN ('listening','voting','closed','tie')");
+    if (arena) {
+      where.push("m.is_auto=1 AND m.track_a_id IS NOT NULL AND m.track_b_id IS NOT NULL");
+      if (status === "revealed") where.push("m.status='revealed'");
+      else {
+        where.push("m.status IN ('voting','listening') AND (m.voting_closes_at IS NULL OR m.voting_closes_at > ?)");
+        binds.push(nowUtcIso());
+      }
+      if (c.req.query("mine") === "1") {
+        if (!user) return c.json({battles:[], total:0, serverTimeMs:Date.now()});
+        where.push("(m.user_a_id=? OR m.user_b_id=?)");
+        binds.push(user.id,user.id);
+      }
+    } else if (status === "live") where.push("m.status IN ('listening','voting','closed','tie')");
     else if (status === "revealed") where.push("m.status = 'revealed'");
     if (mode && mode !== "all") {
       where.push("m.game_mode = ?");
@@ -128,7 +144,7 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
     }
 
     const sql = `
-      SELECT m.id, m.event_id, e.title AS event_title, m.game_mode, m.round_label, m.pair_number,
+      SELECT COUNT(*) OVER() AS total_count, m.id, m.event_id, e.title AS event_title, m.game_mode, m.round_label, m.pair_number,
              m.status, m.voting_closes_at, m.duration_hours, m.is_blind, m.is_auto, m.is_sandbox,
              m.winner_side, m.mmr_stake, m.user_a_id, m.user_b_id, m.poster_square_id, m.poster_story_id,
              m.score_json, m.public_live_percentages, m.created_at, m.published_at,
@@ -145,14 +161,14 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
       LEFT JOIN submissions sb ON sb.id = m.sub_b_id
       ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
       ORDER BY CASE m.status WHEN 'voting' THEN 0 WHEN 'listening' THEN 1 WHEN 'tie' THEN 2 WHEN 'closed' THEN 3 ELSE 4 END,
-               COALESCE(m.voting_closes_at, m.published_at, m.created_at) DESC
-      LIMIT 40
+               ${arena ? "COALESCE(m.published_at,m.created_at)" : "COALESCE(m.voting_closes_at,m.published_at,m.created_at)"} DESC, m.id DESC
+      LIMIT ? OFFSET ?
     `;
-    const rows = await c.env.DB.prepare(sql).bind(...binds).all<Record<string, unknown>>();
+    const rows = await c.env.DB.prepare(sql).bind(...binds,perPage,perPage * page).all<Record<string, unknown>>();
     const privileged = user ? isHostOrAdmin(user.role) : false;
 
     const battles = rows.results.map((r) => {
-      const isBlind = Number(r.is_blind ?? 0) === 1;
+      const isBlind = !Number(r.is_auto) || Number(r.is_blind ?? 0) === 1;
       const isRevealed = r.status === "revealed";
       const canShow = !isBlind || isRevealed || privileged;
       const coverA = r.trk_a_cover || r.sub_a_cover;
@@ -186,6 +202,7 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
         isSandbox: Number(r.is_sandbox || 0) === 1,
         isMine: myMatch,
         winnerSide: isRevealed || privileged ? (r.winner_side as "A" | "B" | "TIE" | null) : null,
+        votesVisible: canShow || Number(r.public_live_percentages) === 1,
         votesCount: canShow || Number(r.public_live_percentages) === 1 ? Number(r.votes_count || 0) : 0,
         pctA,
         pctB,
@@ -207,7 +224,8 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
       };
     });
 
-    return c.json({ battles, serverTimeMs: Date.now() });
+    c.header("Cache-Control","private, no-store");
+    return c.json({ battles, total:Number(rows.results[0]?.total_count ?? 0), serverTimeMs: Date.now() });
   });
 
   app.post("/api/onboarding/complete", async (c) => {

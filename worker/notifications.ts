@@ -3,6 +3,7 @@ import { nowUtcIso } from "./time";
 import { newId } from "./crypto";
 
 export type GameNotificationKind =
+  | "finish_request"
   | "opponent_found"
   | "battle_started"
   | "challenge_received"
@@ -30,6 +31,7 @@ interface NotifyOpts {
 }
 
 const NOTIFY_PREF_COLUMN: Record<GameNotificationKind, string> = {
+  finish_request: "notify_challenges",
   opponent_found: "notify_queue",
   battle_started: "notify_match_start",
   challenge_received: "notify_challenges",
@@ -113,7 +115,7 @@ export async function dispatchGameNotification(env: Env, opts: NotifyOpts): Prom
   }
 
   // Gentle anti-spam guard for non-critical alerts (allow critical match results/victories anytime)
-  const critical = opts.requestedPoster || opts.kind === "opponent_found" || opts.kind === "victory" || opts.kind === "battle_finished" || opts.kind === "rank_up" || opts.kind === "challenge_received";
+  const critical = opts.kind === "finish_request" || opts.requestedPoster || opts.kind === "opponent_found" || opts.kind === "victory" || opts.kind === "battle_finished" || opts.kind === "rank_up" || opts.kind === "challenge_received";
   if (!critical && userRow.last_notified_at) {
     const deltaMs = Date.now() - Date.parse(userRow.last_notified_at);
     if (Number.isFinite(deltaMs) && deltaMs < 15_000) {

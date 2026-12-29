@@ -285,6 +285,12 @@ export interface MatchReactionsDTO {
 }
 
 export interface MatchSnapshotDTO {
+  finish?: {
+    admin: boolean;
+    participant: boolean;
+    state: "idle" | "sent" | "received";
+    requestId: string | null;
+  } | null;
   matchId: string;
   eventId: string;
   eventTitle: string;

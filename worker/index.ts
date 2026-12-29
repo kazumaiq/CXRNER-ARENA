@@ -449,6 +449,29 @@ app.post("/api/matches/:matchId/listen", async (c) => {
   return c.json(progress);
 });
 
+app.post("/api/matches/:matchId/finish", async c => {
+  const user = c.get("user");
+  if (!user || c.get("sessionExpired")) return c.json({error:"unauthorized",message:"Войдите через Telegram"},401);
+  const matchId = c.req.param("matchId");
+  const parsed = z.object({
+    action:z.enum(["request","withdraw","accept","decline","admin"]),
+    round:z.number().int().positive(),
+    requestId:z.string().min(1).max(80).optional(),
+    confirmed:z.boolean().optional()
+  }).strict().safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({error:"invalid_payload"},400);
+  const row = await c.env.DB.prepare("SELECT event_id FROM matches WHERE id=? AND is_auto=1 AND is_sandbox=0")
+    .bind(matchId).first<{event_id:string}>();
+  if (!row) return c.json({error:"duel_not_found",message:"Дуэль недоступна"},404);
+  if (!await checkRateLimit(c.env, "finish:" + user.id + ":" + matchId, 8, 60000)) {
+    return c.json({error:"rate_limited",message:"Слишком много запросов. Попробуй через минуту."},429);
+  }
+  const stub = getRoomStubForMatch(c.env, matchId, row.event_id, true, false);
+  const res = await stub.earlyFinish(row.event_id, matchId, toRoomActor(user), parsed.data);
+  if (!res.ok) return c.json({error:res.error,message:res.message},res.status as 400|403|404|409);
+  return c.json(res.snapshot);
+});
+
 app.post("/api/matches/:matchId/vote", async (c) => {
   if (c.get("sessionExpired")) {
     return c.json({ error: "session_expired", message: "Сессия истекла" }, 401);
@@ -2502,6 +2525,7 @@ app.get("/ws/:eventId", async (c) => {
   const doUrl = new URL(c.req.url);
   doUrl.searchParams.set("eventId", eventId);
   doUrl.searchParams.set("rehearsal", isRehearsal ? "1" : "0");
+  for (const field of ["userId","telegramId","displayName","trustedJudgeKey"]) doUrl.searchParams.delete(field);
   doUrl.searchParams.set("role", isStage ? "stage" : user?.role || "listener");
   if (user && !isStage) {
     doUrl.searchParams.set("userId", user.id);

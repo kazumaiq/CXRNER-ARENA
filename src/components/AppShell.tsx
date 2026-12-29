@@ -43,7 +43,7 @@ export function AppShell({
   livePresence?: number;
   isLive?: boolean;
 }) {
-  const { user, events, notifications, unreadCount, markNotificationsRead } = useApp();
+  const { user, notifications, unreadCount, markNotificationsRead } = useApp();
   const audio = useAudioEngine();
   const location = useLocation();
   const navigate = useNavigate();
@@ -52,7 +52,7 @@ export function AppShell({
   const onMatchPage = location.pathname.startsWith("/match/");
   const showMiniPlayer = Boolean(audio.track) && !onMatchPage && !hideNav;
 
-  const anyLive = isLive || events.some((e) => e.status === "live");
+  const anyLive = isLive;
 
   useEffect(() => {
     if (!showBack) {

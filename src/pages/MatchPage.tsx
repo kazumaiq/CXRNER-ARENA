@@ -1,3 +1,4 @@
+import { FinishDuel } from "../components/FinishDuel";
 import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -69,7 +70,7 @@ export function MatchPage() {
     };
   }, [matchId]);
 
-  const { snapshot, connectionState, error, serverOffsetMs, applyLocalSnapshot } = useLiveRoom({
+  const { snapshot, connectionState, error, serverOffsetMs, applyLocalSnapshot, refresh } = useLiveRoom({
     eventId,
     matchId,
   });
@@ -247,6 +248,8 @@ export function MatchPage() {
           </div>
         </div>
 
+        <FinishDuel key={snapshot.matchId + ":" + snapshot.votingRound + ":" + snapshot.finish?.requestId}
+          match={snapshot} update={applyLocalSnapshot} refresh={refresh} />
         <section className="arena-feature arena-match">
           <div className="arena-space" aria-hidden="true" />
           <DuelStage match={snapshot} headline={isRevealed ? "ФИНАЛ" : "ДУЭЛЬ"} onSelect={setSelectedChoice} />
@@ -306,7 +309,9 @@ export function MatchPage() {
           {/* Voting Controls */}
           {snapshot.status === "voting" && (
             <section className="arena-voting">
-              {snapshot.userVote ? (
+              {snapshot.finish?.participant ? (
+                <div className="duel-owner-note">Это твоя дуэль. Голосуют зрители.</div>
+              ) : snapshot.userVote ? (
                 <div style={{ textAlign: "center" }}>
                   <div className="pill pill--ok vote-receipt">
                     <IconCheck size={14} /> Твой голос за {names[snapshot.userVote.side]}

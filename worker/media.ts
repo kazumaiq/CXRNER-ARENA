@@ -370,7 +370,13 @@ export async function handleCoverMediaRequest(
         .bind(trk.id, trk.id)
         .first<{ id: string }>();
       if (blindMatch) {
-        return Response.json({ error: "cover_hidden_until_reveal" }, { status: 403 });
+        // A demo can also belong to a public duel. Only that duel may expose its artwork.
+        const open = await env.DB.prepare(
+          `SELECT 1 FROM matches WHERE (track_a_id = ? OR track_b_id = ?)
+           AND is_auto = 1 AND is_sandbox = 0 AND is_blind = 0
+           AND status IN ('listening','voting','revealed') LIMIT 1`
+        ).bind(trk.id, trk.id).first();
+        if (!open) return Response.json({ error: "cover_hidden_until_reveal" }, { status: 403 });
       }
     }
   }

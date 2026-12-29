@@ -28,7 +28,7 @@ interface ActiveBattleItem {
 type TabKey = "live" | "modes" | "tournaments" | "special";
 
 const ALL_MODES: Array<{ mode: GameMode; desc: string; rules: string; accent: string; img: string; path?: string }> = [
-  { mode: "quick_battle", desc: "Автоматические быстрые дуэли 24/7", rules: "Голосование 1–48 ч · Без админа", accent: "#923DFF", img: "/art/hero-blind.webp" },
+  { mode: "quick_battle", desc: "Быстрая дуэль с подбором соперника", rules: "Голосование 1–48 ч · Без админа", accent: "#923DFF", img: "/art/hero-blind.webp" },
   { mode: "ranked_battle", desc: "Соревновательный режим на MMR и дивизионы", rules: "ELO подбор по рейтингу и жанру", accent: "#F5CE75", img: "/art/hero-demo-battle.webp" },
   { mode: "blind_listening", desc: "Анонимное сравнение двух треков", rules: "Имена и обложки скрыты до финала", accent: "#6ADFFF", img: "/art/hero-blind.webp" },
   { mode: "king_of_arena", desc: "Удержание трона и автоматические защиты", rules: "Ничья сохраняет трон чемпиону", accent: "#FF7B54", img: "/art/hero-king.webp", path: "/king" },
@@ -125,7 +125,7 @@ export function BattlesPage() {
         <div className="artist-tabs no-scrollbar">
           {(
             [
-              { id: "live", label: "Эфир" },
+              { id: "live", label: "Дуэли" },
               { id: "modes", label: "Режимы" },
               { id: "tournaments", label: "Турниры" },
               { id: "special", label: "Спецпроекты" },

@@ -239,3 +239,77 @@ progress::-moz-progress-bar { background:var(--arena-acid); }
 .arena-match .duel-art[data-active] .duel-deck[aria-pressed=false] { opacity:.81; }
 .app-header .pill--live { padding-inline:8px; }
 @media(max-width:419px) { .app-header .screen-title { font-size:20px; } }
+
+/* Artist duel directory */
+.arena-board { scroll-margin-top: calc(var(--safe-top) + 70px); min-width:0; }
+.board-tabs { position:relative; z-index:1; margin-bottom:6px; }
+.board-tabs button { font-size:16px; }
+.board-tabs span { display:inline-block; margin-left:7px; padding:2px 7px; border-radius:7px; background:var(--arena-acid); color:var(--ink); font:900 11px Manrope,sans-serif; vertical-align:2px; }
+.board-loading,.board-retry { min-height:165px; width:100%; display:flex; align-items:center; justify-content:center; gap:10px; font-size:13px; }
+.board-retry { min-height:50px; color:var(--arena-acid); }
+.pair-stage { position:relative; }
+.pair-stage .arena-feature { min-height:0; padding-bottom:4px; }
+.pair-stage .arena-heading { font:700 9.2cqw/1.08 var(--poster); letter-spacing:-.024em; margin:3.5cqw auto; }
+.pair-stage .arena-status { padding-top:8cqw; font-size:12px; gap:13px; text-shadow:0 2px 5px #000; }
+.pair-stage .arena-status span { font:700 15px var(--poster); letter-spacing:.05em; }
+.pair-stage .duel-decks { margin:5.5cqw 0 0; }
+.pair-stage .arena-actions { margin-bottom:0; }
+.pair-nav { display:flex; justify-content:space-between; position:absolute; z-index:2; inset:12px 0 auto; pointer-events:none; }
+.pair-nav button { pointer-events:auto; display:grid; place-items:center; width:41px; height:41px; background:#090718be; border:1px solid #ffffff42; border-radius:50%; }
+.pair-nav button:first-child svg { transform:rotate(180deg); }
+.pair-feed { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; margin-top:18px; }
+.pair-card {
+  position:relative; isolation:isolate; display:block; min-width:0;
+  border-radius:19px; border:1px solid #ffffff28; padding:13px 14px 11px; overflow:hidden;
+  background:linear-gradient(115deg,var(--accent-a-soft),transparent 42%,var(--accent-b-soft)),var(--panel);
+}
+.pair-card::before {
+  content:""; position:absolute; inset:0; z-index:-1; opacity:.3;
+  background:url(/art/arena-space.webp) center 12%/100% auto no-repeat;
+  filter:hue-rotate(var(--hue)); mask-image:linear-gradient(transparent,#000 60%,transparent);
+}
+.pair-card[data-focused=true] { border-color:color-mix(in srgb,var(--orb) 55%,transparent); }
+.pair-info,.pair-caption,.pair-caption strong,.board-pages { display:flex; align-items:center; gap:8px; }
+.pair-info { font:700 12px var(--poster); color:var(--orb); text-transform:uppercase; letter-spacing:.06em; }
+.pair-info b { margin-left:auto; font:800 12px Manrope,sans-serif; color:var(--text-primary); text-transform:none; letter-spacing:0; }
+.pair-info em { color:var(--arena-acid); font:800 10px Manrope,sans-serif; letter-spacing:0; }
+.pair-lineup { display:grid; grid-template-columns:minmax(0,1fr) 40px minmax(0,1fr); align-items:start; gap:4px; margin:12px 0; }
+.pair-lineup i { align-self:center; text-align:center; font:900 italic 18px var(--arena-display); letter-spacing:-.12em; color:white; text-shadow:0 3px var(--glow); }
+.pair-artist { min-width:0; text-align:center; }
+.pair-artist strong { display:block; font:700 17px/1.15 var(--poster); overflow-wrap:anywhere; }
+.pair-artist strong svg { color:var(--gold); margin-right:4px; }
+.pair-artist small { display:block; margin-top:4px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--text-secondary); font-size:12px; }
+.pair-sleeve {
+  display:grid; place-items:center; position:relative; width:clamp(58px,18vw,92px); aspect-ratio:1;
+  background:linear-gradient(145deg,var(--ink),var(--glow)); border:1px solid var(--orb); transform:rotate(-5deg);
+  border-radius:5px; margin:0 auto 11px; font:900 26px var(--arena-display); box-shadow:3px 6px 16px #0008;
+}
+.pair-artist[data-side=B] .pair-sleeve { transform:rotate(5deg); background:linear-gradient(215deg,var(--ink),var(--ice)); border-color:var(--ice); }
+.pair-sleeve img { width:100%; height:100%; object-fit:cover; position:absolute; inset:0; border-radius:4px; }
+.pair-caption { border-top:1px solid #ffffff20; justify-content:space-between; padding-top:9px; font:700 12px Manrope,sans-serif; color:var(--text-secondary); }
+.pair-caption strong { color:var(--arena-acid); gap:3px; }
+.board-pages { justify-content:space-between; font-size:13px; }
+.board-pages button { padding:12px; color:var(--arena-acid); }
+.board-pages button:disabled { opacity:.4; }
+.duel-end { position:relative; z-index:1; }
+.duel-end[data-open=true] { padding:14px; background:var(--panel); border:1px solid var(--accent-a-glow); border-radius:16px; }
+.duel-end strong { font:700 18px/1.24 var(--poster); }
+.duel-end p { color:var(--text-secondary); font-size:13px; line-height:1.45; margin:6px 0 10px; }
+.duel-end [role=alert] { color:var(--danger); }
+.end-links,.end-buttons { display:flex; align-items:center; gap:8px; }
+.end-links button,.end-buttons button {
+  display:flex; align-items:center; justify-content:center; border:1px solid #ffffff30;
+  border-radius:11px; background:#ffffff0a; flex:1; min-height:42px; font:800 12px/1.3 Manrope,sans-serif; gap:6px; padding:6px;
+}
+.end-links svg { flex:none; }
+.end-links [data-admin] { color:var(--gold); border-color:#ffd38044; }
+.end-buttons button[data-primary] { color:#070709; background:var(--arena-acid); flex:1.5; }
+.end-buttons p { flex:1; margin:0; }
+.end-buttons + .end-links:not(:empty) { margin-top:10px; }
+@media(prefers-reduced-motion:no-preference) {
+  body:not(.reduced-motion,.gfx-low) .pair-stage .duel-art,
+  body:not(.reduced-motion,.gfx-low) .duel-end[data-open=true] { animation:studio-in .23s ease-out; }
+}
+
+.board-verdict { display:block; font:700 20px/1.25 var(--poster); color:var(--arena-acid); margin:0 0 10px; overflow-wrap:anywhere; }
+.duel-owner-note { text-align:center; font-size:13px; font-weight:700; color:var(--text-secondary); }
