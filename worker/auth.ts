@@ -1,4 +1,4 @@
-import { computeRank, type AuthUser, type UserRole } from "../shared/types";
+import { computeDivision, computeRank, type AuthUser, type GraphicsQuality, type UserRole } from "../shared/types";
 import { newId, randomToken, sha256Hex, verifyTelegramInitData } from "./crypto";
 import { nowUtcIso } from "./time";
 
@@ -17,11 +17,35 @@ export interface UserRow {
   contact_handle: string | null;
   xp: number;
   wins: number;
+  losses?: number;
+  draws?: number;
+  win_streak?: number;
+  best_streak?: number;
+  mmr?: number;
+  peak_mmr?: number;
   coins: number;
+  ref_code?: string | null;
+  referred_by_user_id?: string | null;
+  reg_ip_hash?: string | null;
+  equipped_frame?: string;
+  equipped_banner?: string;
+  equipped_vinyl?: string;
+  equipped_title?: string;
+  graphics_quality?: string;
+  onboarding_done?: number;
   notify_submission: number;
   notify_match_start: number;
   notify_match_result: number;
+  notify_queue?: number;
+  notify_ending_soon?: number;
+  notify_social?: number;
+  notify_challenges?: number;
   reduced_motion: number;
+  is_sandbox?: number;
+}
+
+export function deriveRefCode(userId: string): string {
+  return `cx_${userId.replace(/^usr_/, "").toLowerCase().slice(0, 8)}`;
 }
 
 export function mapUserRow(row: UserRow, isDevSession: boolean): AuthUser {
@@ -37,6 +61,8 @@ export function mapUserRow(row: UserRow, isDevSession: boolean): AuthUser {
   } catch {
     rolesList = [];
   }
+  const mmr = Number(row.mmr ?? 1000);
+  const gq = (row.graphics_quality === "low" || row.graphics_quality === "medium" ? row.graphics_quality : "high") as GraphicsQuality;
   return {
     id: row.id,
     telegramId: row.telegram_id,
@@ -47,6 +73,13 @@ export function mapUserRow(row: UserRow, isDevSession: boolean): AuthUser {
     avatarUrl: row.avatar_url,
     xp: row.xp,
     wins: row.wins,
+    losses: Number(row.losses ?? 0),
+    draws: Number(row.draws ?? 0),
+    winStreak: Number(row.win_streak ?? 0),
+    bestStreak: Number(row.best_streak ?? 0),
+    mmr,
+    peakMmr: Number(row.peak_mmr ?? mmr),
+    division: computeDivision(mmr),
     coins: row.coins,
     rank: computeRank(row.xp),
     collabOpen: row.collab_open === 1,
@@ -54,9 +87,20 @@ export function mapUserRow(row: UserRow, isDevSession: boolean): AuthUser {
     rolesList,
     bio: row.bio,
     contactHandle: row.contact_handle ?? null,
+    refCode: row.ref_code || deriveRefCode(row.id),
+    equippedFrame: row.equipped_frame || "default",
+    equippedBanner: row.equipped_banner || "nebula",
+    equippedVinyl: row.equipped_vinyl || "ultraviolet",
+    equippedTitle: row.equipped_title || "Игрок арены",
+    graphicsQuality: gq,
+    onboardingDone: row.onboarding_done === 1,
     notifySubmission: row.notify_submission === 1,
     notifyMatchStart: row.notify_match_start === 1,
     notifyMatchResult: row.notify_match_result === 1,
+    notifyQueue: row.notify_queue !== 0,
+    notifyEndingSoon: row.notify_ending_soon !== 0,
+    notifySocial: row.notify_social !== 0,
+    notifyChallenges: row.notify_challenges !== 0,
     reducedMotion: row.reduced_motion === 1,
     isDevSession,
   };
@@ -145,8 +189,9 @@ export async function getSessionUser(
 
 export async function authenticateTelegram(
   env: Env,
-  rawInitData: string
-): Promise<{ ok: true; token: string; user: AuthUser; startParam?: string } | { ok: false; status: number; error: string }> {
+  rawInitData: string,
+  opts: { refCode?: string | null; ipHash?: string | null } = {}
+): Promise<{ ok: true; token: string; user: AuthUser; startParam?: string; isNewUser?: boolean } | { ok: false; status: number; error: string }> {
   const botToken = env.TELEGRAM_BOT_TOKEN;
   if (!botToken) {
     return { ok: false, status: 503, error: "telegram_bot_not_configured" };
@@ -167,29 +212,53 @@ export async function authenticateTelegram(
     .first<UserRow>();
 
   const derivedDisplay = [tg.firstName, tg.lastName].filter(Boolean).join(" ").trim() || "Слушатель";
+  let isNewUser = false;
 
   if (!existing) {
+    isNewUser = true;
     const role: UserRole = hostIds.has(tg.telegramId)
       ? "host"
       : judgeIds.has(tg.telegramId)
         ? "judge"
         : "listener";
     const id = newId("usr");
+    const refCode = deriveRefCode(id);
+    let inviterId: string | null = null;
+    if (opts.refCode) {
+      const inviter = await env.DB.prepare("SELECT id, reg_ip_hash FROM users WHERE ref_code = ?")
+        .bind(opts.refCode)
+        .first<{ id: string; reg_ip_hash: string | null }>();
+      if (inviter && inviter.id !== id) {
+        inviterId = inviter.id;
+      }
+    }
+
     await env.DB.prepare(
-      `INSERT INTO users (id, telegram_id, display_name, username, role, avatar_url, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO users (id, telegram_id, display_name, username, role, avatar_url, ref_code, referred_by_user_id, reg_ip_hash, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
-      .bind(id, tg.telegramId, derivedDisplay, tg.username ?? null, role, tg.photoUrl ?? null, now, now)
+      .bind(id, tg.telegramId, derivedDisplay, tg.username ?? null, role, tg.photoUrl ?? null, refCode, inviterId, opts.ipHash ?? null, now, now)
       .run();
+
+    if (inviterId && opts.refCode) {
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO referrals (id, inviter_user_id, invitee_user_id, ref_code, source_kind, status, created_at)
+         VALUES (?, ?, ?, ?, 'startapp', 'pending', ?)`
+      )
+        .bind(newId("ref"), inviterId, id, opts.refCode, now)
+        .run();
+    }
+
     existing = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(id).first<UserRow>();
   } else {
     let nextRole = existing.role;
     if (hostIds.has(tg.telegramId) && existing.role !== "admin") nextRole = "host";
     else if (judgeIds.has(tg.telegramId) && existing.role === "listener") nextRole = "judge";
+    const refCode = existing.ref_code || deriveRefCode(existing.id);
     await env.DB.prepare(
-      `UPDATE users SET display_name = ?, username = ?, role = ?, updated_at = ? WHERE id = ?`
+      `UPDATE users SET display_name = ?, username = ?, role = ?, ref_code = ?, updated_at = ? WHERE id = ?`
     )
-      .bind(existing.display_name || derivedDisplay, tg.username ?? existing.username, nextRole, now, existing.id)
+      .bind(existing.display_name || derivedDisplay, tg.username ?? existing.username, nextRole, refCode, now, existing.id)
       .run();
     existing = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(existing.id).first<UserRow>();
   }
@@ -203,6 +272,7 @@ export async function authenticateTelegram(
     token: session.token,
     user: mapUserRow(existing, false),
     startParam: tg.startParam,
+    isNewUser,
   };
 }
 

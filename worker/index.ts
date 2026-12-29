@@ -19,11 +19,16 @@ import {
   detectAudioFormat,
   detectImageFormat,
   handleCoverMediaRequest,
+  handlePosterMediaRequest,
   handlePreviewMediaRequest,
   handleSourceMediaRequest,
+  handleTrackPreviewMediaRequest,
+  handleTrackSourceMediaRequest,
   isWavMetadataClean,
   mimeForFormat,
 } from "./media";
+import { autoLaunchKingDefenseIfIdle, runMatchmakingSweep, sweepExpiredMatchesAndAlerts } from "./matchmaker";
+import { getIpHash, registerV3Routes } from "./routes-v3";
 import { DEV_ROLES, runDevSeed } from "./seed";
 import { ensureSchema } from "./schema";
 import {
@@ -99,6 +104,12 @@ function getRoomStub(env: Env, eventId: string, isRehearsal: boolean) {
   return env.LIVE_ROOM.getByName(name);
 }
 
+function getRoomStubForMatch(env: Env, matchId: string, eventId: string, isAuto: boolean, isRehearsal: boolean) {
+  if (isRehearsal) return env.LIVE_ROOM.getByName(`rehearsal:${eventId}`);
+  if (isAuto) return env.LIVE_ROOM.getByName(`match:${matchId}`);
+  return env.LIVE_ROOM.getByName(`event:${eventId}`);
+}
+
 // ---------------------------------------------------------------------------
 // Health & Meta
 // ---------------------------------------------------------------------------
@@ -142,6 +153,7 @@ app.get("/api/dev/roles", (c) => {
 // ---------------------------------------------------------------------------
 const TelegramAuthSchema = z.object({
   initData: z.string().min(1),
+  refCode: z.string().trim().max(40).optional(),
 });
 
 app.post("/api/auth/telegram", async (c) => {
@@ -153,12 +165,16 @@ app.post("/api/auth/telegram", async (c) => {
   if (!allowed) {
     return c.json({ error: "rate_limited", message: "Слишком много попыток входа" }, 429);
   }
-  const res = await authenticateTelegram(c.env, body.data.initData);
+  const ipHash = await getIpHash(c.req.raw, c.env);
+  const res = await authenticateTelegram(c.env, body.data.initData, {
+    refCode: body.data.refCode,
+    ipHash,
+  });
   if (!res.ok) {
     return c.json({ error: res.error, message: "Не удалось проверить подпись Telegram" }, res.status as 401 | 503);
   }
   c.header("Set-Cookie", `cxrner_session=${encodeURIComponent(res.token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800`);
-  return c.json({ token: res.token, user: res.user, startParam: res.startParam });
+  return c.json({ token: res.token, user: res.user, startParam: res.startParam, isNewUser: res.isNewUser });
 });
 
 app.post("/api/auth/dev-switch", async (c) => {
@@ -205,10 +221,11 @@ app.get("/api/events", async (c) => {
   const filter = c.req.query("filter"); // now | soon | results
   const rows = await c.env.DB.prepare(
     `SELECT e.*,
-       (SELECT COUNT(*) FROM matches m WHERE m.event_id = e.id) AS total_matches,
-       (SELECT COUNT(*) FROM matches m WHERE m.event_id = e.id AND m.status = 'revealed') AS revealed_matches,
+       (SELECT COUNT(*) FROM matches m WHERE m.event_id = e.id AND COALESCE(m.is_sandbox, 0) = 0) AS total_matches,
+       (SELECT COUNT(*) FROM matches m WHERE m.event_id = e.id AND m.status = 'revealed' AND COALESCE(m.is_sandbox, 0) = 0) AS revealed_matches,
        (SELECT round_label || ' · Пара ' || printf('%02d', pair_number) FROM matches m WHERE m.id = e.active_match_id) AS active_pair_label
      FROM events e
+     WHERE e.id NOT LIKE 'sys_%' AND COALESCE(e.is_sandbox, 0) = 0
      ORDER BY CASE e.status WHEN 'live' THEN 0 WHEN 'submissions_open' THEN 1 WHEN 'upcoming' THEN 2 ELSE 3 END, e.starts_at ASC`
   ).all<
     Record<string, unknown> & {
@@ -217,6 +234,10 @@ app.get("/api/events", async (c) => {
       title: string;
       subtitle: string;
       mode: EventSummaryDTO["mode"];
+      game_mode?: string;
+      is_special?: number;
+      is_paused?: number;
+      default_duration_hours?: number;
       status: EventSummaryDTO["status"];
       starts_at: string | null;
       submissions_deadline_at: string | null;
@@ -229,6 +250,7 @@ app.get("/api/events", async (c) => {
       rules: string | null;
       prize: string | null;
       theme: string | null;
+      sample_url?: string | null;
     }
   >();
 
@@ -245,6 +267,10 @@ app.get("/api/events", async (c) => {
       title: r.title,
       subtitle: r.subtitle,
       mode: r.mode,
+      gameMode: (r.game_mode || r.mode) as EventSummaryDTO["gameMode"],
+      isSpecial: r.is_special === 1,
+      isPaused: r.is_paused === 1,
+      defaultDurationHours: Number(r.default_duration_hours || 24),
       status: r.status,
       startsAt: r.starts_at,
       submissionsDeadlineAt: r.submissions_deadline_at,
@@ -258,6 +284,7 @@ app.get("/api/events", async (c) => {
       rules: r.rules,
       prize: r.prize,
       theme: r.theme,
+      sampleUrl: r.sample_url ? String(r.sample_url) : null,
     };
   });
 
@@ -364,12 +391,14 @@ app.get("/api/matches/:matchId", async (c) => {
     return c.json({ error: "forbidden_rehearsal", message: "Репетиция доступна только ведущему" }, 403);
   }
 
-  const row = await c.env.DB.prepare("SELECT event_id FROM matches WHERE id = ?").bind(matchId).first<{ event_id: string }>();
+  const row = await c.env.DB.prepare("SELECT event_id, is_auto FROM matches WHERE id = ?")
+    .bind(matchId)
+    .first<{ event_id: string; is_auto: number }>();
   if (!row) {
     return c.json({ error: "match_not_found", message: "Пара не найдена" }, 404);
   }
 
-  const stub = getRoomStub(c.env, row.event_id, isRehearsal);
+  const stub = getRoomStubForMatch(c.env, matchId, row.event_id, row.is_auto === 1, isRehearsal);
   const snap = await stub.getSnapshot(row.event_id, matchId, isRehearsal, user ? toRoomActor(user) : null);
   if (!snap) {
     return c.json({ error: "match_not_found" }, 404);
@@ -402,14 +431,17 @@ app.post("/api/matches/:matchId/listen", async (c) => {
     .safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: "invalid_payload" }, 400);
 
-  const row = await c.env.DB.prepare("SELECT event_id FROM matches WHERE id = ?").bind(matchId).first<{ event_id: string }>();
+  const row = await c.env.DB.prepare("SELECT event_id, is_auto FROM matches WHERE id = ?")
+    .bind(matchId)
+    .first<{ event_id: string; is_auto: number }>();
   if (!row) return c.json({ error: "match_not_found" }, 404);
 
-  const stub = getRoomStub(c.env, row.event_id, Boolean(parsed.data.rehearsal && isHostOrAdmin(user.role)));
+  const isReh = Boolean(parsed.data.rehearsal && isHostOrAdmin(user.role));
+  const stub = getRoomStubForMatch(c.env, matchId, row.event_id, row.is_auto === 1, isReh);
   const progress = await stub.recordListenPing(
     row.event_id,
     matchId,
-    Boolean(parsed.data.rehearsal && isHostOrAdmin(user.role)),
+    isReh,
     toRoomActor(user),
     parsed.data.side,
     parsed.data.elapsedMs
@@ -438,15 +470,18 @@ app.post("/api/matches/:matchId/vote", async (c) => {
     return c.json({ error: "rate_limited", message: "Подождите секунду и попробуйте снова" }, 429);
   }
 
-  const row = await c.env.DB.prepare("SELECT event_id FROM matches WHERE id = ?").bind(matchId).first<{ event_id: string }>();
+  const row = await c.env.DB.prepare("SELECT event_id, is_auto FROM matches WHERE id = ?")
+    .bind(matchId)
+    .first<{ event_id: string; is_auto: number }>();
   if (!row) return c.json({ error: "match_not_found" }, 404);
 
   const isRehearsal = Boolean(parsed.data.rehearsal && isHostOrAdmin(user.role));
   const voterKind = parsed.data.voterKind === "judge" ? "judge" : "audience";
-  const stub = getRoomStub(c.env, row.event_id, isRehearsal);
-  const res = await stub.castVote(row.event_id, matchId, isRehearsal, toRoomActor(user), parsed.data.side, voterKind);
+  const ipHash = await getIpHash(c.req.raw, c.env);
+  const stub = getRoomStubForMatch(c.env, matchId, row.event_id, row.is_auto === 1, isRehearsal);
+  const res = await stub.castVote(row.event_id, matchId, isRehearsal, toRoomActor(user), parsed.data.side, voterKind, ipHash);
   if (!res.ok) {
-    return c.json({ error: res.error, message: res.message }, res.status as 400 | 403 | 404 | 409);
+    return c.json({ error: res.error, message: res.message }, res.status as 400 | 403 | 404 | 409 | 429);
   }
   return c.json(res.snapshot);
 });
@@ -494,7 +529,13 @@ app.post("/api/host/:eventId/action", async (c) => {
   if (!parsed.success) return c.json({ error: "invalid_payload" }, 400);
 
   const isRehearsal = Boolean(parsed.data.rehearsal);
-  const stub = getRoomStub(c.env, eventId, isRehearsal);
+  let stub = getRoomStub(c.env, eventId, isRehearsal);
+  if (parsed.data.matchId && !isRehearsal) {
+    const mRow = await c.env.DB.prepare("SELECT is_auto FROM matches WHERE id = ?")
+      .bind(parsed.data.matchId)
+      .first<{ is_auto: number }>();
+    stub = getRoomStubForMatch(c.env, parsed.data.matchId, eventId, mRow?.is_auto === 1, false);
+  }
   const res = await stub.hostAction(eventId, isRehearsal, toRoomActor(user), parsed.data);
   if (!res.ok) {
     return c.json({ error: res.error, message: res.message }, res.status as 400 | 403 | 404);
@@ -1221,30 +1262,38 @@ app.get("/api/results/recent", async (c) => {
 
 app.get("/api/ranking", async (c) => {
   const rows = await c.env.DB.prepare(
-    `SELECT id, display_name, username, role, avatar_url, xp, wins, coins, genres_json, roles_json, collab_open, bio
+    `SELECT id, display_name, username, role, avatar_url, xp, wins, losses, mmr, win_streak, equipped_frame, equipped_title, coins, genres_json, roles_json, collab_open, bio
      FROM users
-     WHERE role IN ('artist','listener','judge','host','admin')
-     ORDER BY wins DESC, xp DESC LIMIT 30`
+     WHERE role IN ('artist','listener','judge','host','admin') AND COALESCE(is_sandbox, 0) = 0
+     ORDER BY mmr DESC, wins DESC, xp DESC LIMIT 50`
   ).all<UserRow>();
-  const winTop = rows.results.map((u) => ({
-    id: u.id,
-    displayName: u.display_name,
-    username: u.username,
-    role: u.role,
-    avatarUrl: u.avatar_url,
-    wins: u.wins,
-    xp: u.xp,
-    rank: computeRank(u.xp),
-  }));
+  const winTop = rows.results
+    .map((u) => ({
+      id: u.id,
+      displayName: u.display_name,
+      username: u.username,
+      role: u.role,
+      avatarUrl: u.avatar_url,
+      wins: u.wins,
+      losses: Number(u.losses ?? 0),
+      xp: u.xp,
+      mmr: Number(u.mmr ?? 1000),
+      winStreak: Number(u.win_streak ?? 0),
+      equippedFrame: u.equipped_frame || "default",
+      equippedTitle: u.equipped_title || "Игрок арены",
+      rank: computeRank(u.xp),
+    }))
+    .sort((a, b) => b.wins - a.wins || b.mmr - a.mmr);
   const xpTop = [...winTop].sort((a, b) => b.xp - a.xp);
-  return c.json({ winTop, xpTop });
+  const mmrTop = [...winTop].sort((a, b) => b.mmr - a.mmr || b.wins - a.wins);
+  return c.json({ winTop, xpTop, mmrTop });
 });
 
 app.get("/api/network", async (c) => {
   const user = c.get("user");
   const rows = await c.env.DB.prepare(
     `SELECT id, display_name, username, avatar_url, bio, genres_json, roles_json, collab_open, contact_handle
-     FROM users WHERE collab_open = 1 ORDER BY xp DESC LIMIT 30`
+     FROM users WHERE collab_open = 1 AND COALESCE(is_sandbox, 0) = 0 ORDER BY xp DESC LIMIT 30`
   ).all<UserRow>();
 
   const acceptedIds = new Set<string>();
@@ -1494,6 +1543,12 @@ app.post("/api/profile/settings", async (c) => {
       notifySubmission: z.boolean().optional(),
       notifyMatchStart: z.boolean().optional(),
       notifyMatchResult: z.boolean().optional(),
+      notifyQueue: z.boolean().optional(),
+      notifyEndingSoon: z.boolean().optional(),
+      notifySocial: z.boolean().optional(),
+      notifyChallenges: z.boolean().optional(),
+      graphicsQuality: z.enum(["high", "medium", "low"]).optional(),
+      onboardingDone: z.boolean().optional(),
       reducedMotion: z.boolean().optional(),
       collabOpen: z.boolean().optional(),
       bio: z.string().max(240).optional(),
@@ -1509,6 +1564,12 @@ app.post("/api/profile/settings", async (c) => {
        notify_submission = COALESCE(?, notify_submission),
        notify_match_start = COALESCE(?, notify_match_start),
        notify_match_result = COALESCE(?, notify_match_result),
+       notify_queue = COALESCE(?, notify_queue),
+       notify_ending_soon = COALESCE(?, notify_ending_soon),
+       notify_social = COALESCE(?, notify_social),
+       notify_challenges = COALESCE(?, notify_challenges),
+       graphics_quality = COALESCE(?, graphics_quality),
+       onboarding_done = COALESCE(?, onboarding_done),
        reduced_motion = COALESCE(?, reduced_motion),
        collab_open = COALESCE(?, collab_open),
        bio = COALESCE(?, bio),
@@ -1523,6 +1584,12 @@ app.post("/api/profile/settings", async (c) => {
       body.data.notifySubmission === undefined ? null : body.data.notifySubmission ? 1 : 0,
       body.data.notifyMatchStart === undefined ? null : body.data.notifyMatchStart ? 1 : 0,
       body.data.notifyMatchResult === undefined ? null : body.data.notifyMatchResult ? 1 : 0,
+      body.data.notifyQueue === undefined ? null : body.data.notifyQueue ? 1 : 0,
+      body.data.notifyEndingSoon === undefined ? null : body.data.notifyEndingSoon ? 1 : 0,
+      body.data.notifySocial === undefined ? null : body.data.notifySocial ? 1 : 0,
+      body.data.notifyChallenges === undefined ? null : body.data.notifyChallenges ? 1 : 0,
+      body.data.graphicsQuality ?? null,
+      body.data.onboardingDone === undefined ? null : body.data.onboardingDone ? 1 : 0,
       body.data.reducedMotion === undefined ? null : body.data.reducedMotion ? 1 : 0,
       body.data.collabOpen === undefined ? null : body.data.collabOpen ? 1 : 0,
       body.data.bio ?? null,
@@ -1546,7 +1613,7 @@ app.get("/api/users", async (c) => {
   const q = (c.req.query("q") || "").trim().toLowerCase();
   const filter = c.req.query("filter") || "all";
 
-  const where: string[] = [];
+  const where: string[] = ["COALESCE(is_sandbox, 0) = 0"];
   const params: unknown[] = [];
 
   if (filter === "artists") {
@@ -1560,10 +1627,10 @@ app.get("/api/users", async (c) => {
     params.push(like, like);
   }
 
-  const sql = `SELECT id, display_name, username, role, avatar_url, bio, genres_json, roles_json, collab_open, xp, wins
+  const sql = `SELECT id, display_name, username, role, avatar_url, bio, genres_json, roles_json, collab_open, xp, wins, mmr, equipped_frame, equipped_title
                FROM users
-               ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
-               ORDER BY wins DESC, xp DESC
+               WHERE ${where.join(" AND ")}
+               ORDER BY mmr DESC, wins DESC, xp DESC
                LIMIT 60`;
 
   const rows = await c.env.DB.prepare(sql).bind(...params).all<UserRow>();
@@ -2366,6 +2433,11 @@ app.post("/api/live-studio/test-adapter/snapshot", async (c) => {
 });
 
 // ---------------------------------------------------------------------------
+// Game Experience Overhaul 3.0 Routes
+// ---------------------------------------------------------------------------
+registerV3Routes(app);
+
+// ---------------------------------------------------------------------------
 // Private R2 Media Proxy Routes
 // ---------------------------------------------------------------------------
 app.get("/media/preview/:matchId/:side", async (c) => {
@@ -2378,6 +2450,18 @@ app.get("/media/source/:submissionId/:trackNum", async (c) => {
   const tn = Number(c.req.param("trackNum"));
   if (tn !== 1 && tn !== 2) return c.json({ error: "invalid_track" }, 400);
   return handleSourceMediaRequest(c.req.raw, c.env, c.get("user"), c.req.param("submissionId"), tn as 1 | 2);
+});
+
+app.get("/media/track/:trackId", async (c) => {
+  return handleTrackPreviewMediaRequest(c.req.raw, c.env, c.get("user"), c.req.param("trackId"));
+});
+
+app.get("/media/track-source/:trackId", async (c) => {
+  return handleTrackSourceMediaRequest(c.req.raw, c.env, c.get("user"), c.req.param("trackId"));
+});
+
+app.get("/media/poster/:file", async (c) => {
+  return handlePosterMediaRequest(c.req.raw, c.env, c.req.param("file"));
 });
 
 app.get("/media/cover/:key", async (c) => {
@@ -2406,7 +2490,13 @@ app.get("/ws/:eventId", async (c) => {
     return c.json({ error: "forbidden_rehearsal" }, 403);
   }
 
-  const stub = getRoomStub(c.env, eventId, isRehearsal);
+  let stub = getRoomStub(c.env, eventId, isRehearsal);
+  if (matchId && !isRehearsal) {
+    const mRow = await c.env.DB.prepare("SELECT is_auto FROM matches WHERE id = ?")
+      .bind(matchId)
+      .first<{ is_auto: number }>();
+    stub = getRoomStubForMatch(c.env, matchId, eventId, mRow?.is_auto === 1, false);
+  }
   const doUrl = new URL(c.req.url);
   doUrl.searchParams.set("eventId", eventId);
   doUrl.searchParams.set("rehearsal", isRehearsal ? "1" : "0");
@@ -2422,7 +2512,7 @@ app.get("/ws/:eventId", async (c) => {
   return stub.fetch(new Request(doUrl.toString(), c.req.raw));
 });
 
-// Fallback to Workers Static Assets SPA handler
+// Fallback to Workers Static Assets SPA handler + 24/7 Cron Trigger
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
@@ -2436,5 +2526,16 @@ export default {
       return app.fetch(request, env, ctx);
     }
     return env.ASSETS.fetch(request);
+  },
+
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    await ensureSchema(env.DB);
+    ctx.waitUntil(
+      Promise.all([
+        runMatchmakingSweep(env),
+        sweepExpiredMatchesAndAlerts(env),
+        autoLaunchKingDefenseIfIdle(env),
+      ])
+    );
   },
 } satisfies ExportedHandler<Env>;

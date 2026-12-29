@@ -69,6 +69,7 @@ export function useLiveRoom({ eventId, matchId, rehearsal = false, stage = false
           const msg = JSON.parse(String(evt.data)) as {
             type: string;
             data?: MatchSnapshotDTO;
+            reactions?: { A: Record<string, number>; B: Record<string, number> };
             presenceCount?: number;
             serverTimeMs?: number;
           };
@@ -81,6 +82,19 @@ export function useLiveRoom({ eventId, matchId, rehearsal = false, stage = false
             });
             setServerOffsetMs(msg.data.serverTimeMs - Date.now());
             setError(null);
+          } else if (msg.type === "reactions" && msg.reactions) {
+            setSnapshot((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    reactions: {
+                      A: msg.reactions!.A,
+                      B: msg.reactions!.B,
+                      myReactions: prev.reactions?.myReactions ?? [],
+                    },
+                  }
+                : prev
+            );
           } else if (msg.type === "presence" && typeof msg.presenceCount === "number") {
             setSnapshot((prev) => (prev ? { ...prev, presenceCount: msg.presenceCount! } : prev));
           } else if (msg.type === "pong" && typeof msg.serverTimeMs === "number") {

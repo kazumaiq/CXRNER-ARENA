@@ -181,7 +181,7 @@ export async function handlePreviewMediaRequest(
   const token = url.searchParams.get("v") ?? "";
 
   const match = await env.DB.prepare(
-    `SELECT id, sub_a_id, track_a_num, sub_b_id, track_b_num, preview_a_token, preview_b_token
+    `SELECT id, sub_a_id, track_a_num, sub_b_id, track_b_num, track_a_id, track_b_id, preview_a_token, preview_b_token
      FROM matches WHERE id = ?`
   )
     .bind(matchId)
@@ -191,6 +191,8 @@ export async function handlePreviewMediaRequest(
       track_a_num: number;
       sub_b_id: string | null;
       track_b_num: number;
+      track_a_id: string | null;
+      track_b_id: string | null;
       preview_a_token: string;
       preview_b_token: string;
     }>();
@@ -209,30 +211,42 @@ export async function handlePreviewMediaRequest(
 
   const subId = side === "A" ? match.sub_a_id : match.sub_b_id;
   const trackNum = side === "A" ? match.track_a_num : match.track_b_num;
-  if (!subId) {
+  const trackId = side === "A" ? match.track_a_id : match.track_b_id;
+
+  let key: string | null = null;
+  let status: string | null = null;
+
+  if (trackId) {
+    const trk = await env.DB.prepare(
+      `SELECT preview_key, source_key, clean_status FROM artist_tracks WHERE id = ?`
+    )
+      .bind(trackId)
+      .first<{ preview_key: string | null; source_key: string | null; clean_status: string }>();
+    key = trk?.preview_key || trk?.source_key || null;
+    status = trk?.clean_status || null;
+  } else if (subId) {
+    const sub = await env.DB.prepare(
+      `SELECT track1_preview_key, track1_status, track2_preview_key, track2_status
+       FROM submissions WHERE id = ?`
+    )
+      .bind(subId)
+      .first<{
+        track1_preview_key: string | null;
+        track1_status: string;
+        track2_preview_key: string | null;
+        track2_status: string;
+      }>();
+    key = trackNum === 2 ? sub?.track2_preview_key ?? null : sub?.track1_preview_key ?? null;
+    status = trackNum === 2 ? sub?.track2_status ?? null : sub?.track1_status ?? null;
+  } else {
     return Response.json({ error: "preview_not_ready" }, { status: 404 });
   }
-
-  const sub = await env.DB.prepare(
-    `SELECT track1_preview_key, track1_status, track2_preview_key, track2_status
-     FROM submissions WHERE id = ?`
-  )
-    .bind(subId)
-    .first<{
-      track1_preview_key: string | null;
-      track1_status: string;
-      track2_preview_key: string | null;
-      track2_status: string;
-    }>();
-
-  const key = trackNum === 2 ? sub?.track2_preview_key : sub?.track1_preview_key;
-  const status = trackNum === 2 ? sub?.track2_status : sub?.track1_status;
 
   if (!key || status !== "clean") {
     return Response.json({ error: "preview_not_cleaned" }, { status: 404 });
   }
 
-  const ct = key.endsWith(".m4a") ? "audio/mp4" : key.endsWith(".mp3") ? "audio/mpeg" : "audio/wav";
+  const ct = key.endsWith(".m4a") ? "audio/mp4" : key.endsWith(".mp3") ? "audio/mpeg" : key.endsWith(".flac") ? "audio/flac" : "audio/wav";
   // Serve strictly anonymized bytes with zero artist metadata headers
   return serveR2WithRange(request, env.MEDIA, key, ct, "no-store");
 }
@@ -327,6 +341,26 @@ export async function handleCoverMediaRequest(
         return Response.json({ error: "cover_hidden_until_reveal" }, { status: 403 });
       }
     }
+
+    // Also guard artist_tracks covers when locked in an active blind match
+    const trk = await env.DB.prepare(
+      `SELECT id, user_id FROM artist_tracks WHERE cover_key = ? LIMIT 1`
+    )
+      .bind(fullKey)
+      .first<{ id: string; user_id: string }>();
+    if (trk && trk.user_id !== user?.id) {
+      const blindMatch = await env.DB.prepare(
+        `SELECT id FROM matches
+         WHERE (track_a_id = ? OR track_b_id = ?)
+           AND is_blind = 1 AND status IN ('listening','voting','closed','tie')
+         LIMIT 1`
+      )
+        .bind(trk.id, trk.id)
+        .first<{ id: string }>();
+      if (blindMatch) {
+        return Response.json({ error: "cover_hidden_until_reveal" }, { status: 403 });
+      }
+    }
   }
 
   const ct = fullKey.endsWith(".svg")
@@ -338,6 +372,87 @@ export async function handleCoverMediaRequest(
         : "image/jpeg";
 
   return serveR2WithRange(request, env.MEDIA, fullKey, ct, "public, max-age=3600");
+}
+
+export async function handleTrackPreviewMediaRequest(
+  request: Request,
+  env: Env,
+  user: AuthUser | null,
+  trackId: string
+): Promise<Response> {
+  if (request.method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS", "Access-Control-Allow-Headers": "Range" },
+    });
+  }
+  const trk = await env.DB.prepare(
+    `SELECT user_id, preview_key, source_key, clean_status, is_public_demo, moderation_status
+     FROM artist_tracks WHERE id = ?`
+  )
+    .bind(trackId)
+    .first<{
+      user_id: string;
+      preview_key: string | null;
+      source_key: string | null;
+      clean_status: string;
+      is_public_demo: number;
+      moderation_status: string;
+    }>();
+  if (!trk) return Response.json({ error: "track_not_found" }, { status: 404 });
+
+  const isOwnerOrAdmin = user && (user.id === trk.user_id || isHostOrAdmin(user.role));
+  if (!isOwnerOrAdmin) {
+    if (trk.is_public_demo !== 1 || trk.moderation_status !== "approved") {
+      return Response.json({ error: "track_private" }, { status: 403 });
+    }
+    const blindMatch = await env.DB.prepare(
+      `SELECT id FROM matches WHERE (track_a_id = ? OR track_b_id = ?) AND is_blind = 1 AND status IN ('listening','voting','closed','tie') LIMIT 1`
+    )
+      .bind(trackId, trackId)
+      .first<{ id: string }>();
+    if (blindMatch) {
+      return Response.json({ error: "track_hidden_until_reveal" }, { status: 403 });
+    }
+  }
+
+  const key = trk.preview_key || trk.source_key;
+  if (!key) return Response.json({ error: "audio_not_uploaded" }, { status: 404 });
+  const ct = key.endsWith(".m4a") ? "audio/mp4" : key.endsWith(".mp3") ? "audio/mpeg" : key.endsWith(".flac") ? "audio/flac" : "audio/wav";
+  return serveR2WithRange(request, env.MEDIA, key, ct, "private, max-age=120");
+}
+
+export async function handleTrackSourceMediaRequest(
+  request: Request,
+  env: Env,
+  user: AuthUser | null,
+  trackId: string
+): Promise<Response> {
+  if (!user) return Response.json({ error: "unauthorized" }, { status: 401 });
+  const trk = await env.DB.prepare(
+    `SELECT user_id, source_key, source_mime FROM artist_tracks WHERE id = ?`
+  )
+    .bind(trackId)
+    .first<{ user_id: string; source_key: string | null; source_mime: string | null }>();
+  if (!trk) return Response.json({ error: "track_not_found" }, { status: 404 });
+  if (trk.user_id !== user.id && !isHostOrAdmin(user.role)) {
+    return Response.json({ error: "forbidden_source_audio" }, { status: 403 });
+  }
+  if (!trk.source_key) return Response.json({ error: "source_not_found" }, { status: 404 });
+  return serveR2WithRange(request, env.MEDIA, trk.source_key, trk.source_mime || "audio/wav", "private, no-store");
+}
+
+export async function handlePosterMediaRequest(
+  request: Request,
+  env: Env,
+  posterFile: string
+): Promise<Response> {
+  if (!posterFile || posterFile.includes("..") || posterFile.includes("/")) {
+    return Response.json({ error: "invalid_poster" }, { status: 400 });
+  }
+  const key = `posters/${posterFile}`;
+  const ct = posterFile.endsWith(".png") ? "image/png" : "image/svg+xml; charset=utf-8";
+  return serveR2WithRange(request, env.MEDIA, key, ct, "public, max-age=600");
 }
 
 export async function getUserRowById(env: Env, userId: string): Promise<UserRow | null> {

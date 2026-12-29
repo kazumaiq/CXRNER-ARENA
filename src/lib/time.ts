@@ -57,3 +57,31 @@ export function bishkekInputToUtcIso(val: string): string | null {
   return d.toISOString();
 }
 
+export function formatCountdownSmart(targetIso: string | null | undefined, serverOffsetMs = 0): string {
+  if (!targetIso) return "—";
+  const targetMs = Date.parse(targetIso);
+  if (Number.isNaN(targetMs)) return "—";
+  const remSec = Math.max(0, Math.floor((targetMs - (Date.now() + serverOffsetMs)) / 1000));
+  if (remSec === 0) return "00:00";
+  const h = Math.floor(remSec / 3600);
+  const m = Math.floor((remSec % 3600) / 60);
+  const s = remSec % 60;
+  if (h >= 1) return `${h}ч ${String(m).padStart(2, "0")}м`;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+export function formatRelativeRu(utcIso: string | null | undefined): string {
+  if (!utcIso) return "";
+  const ms = Date.now() - Date.parse(utcIso);
+  if (!Number.isFinite(ms) || ms < 0) return "сейчас";
+  const sec = Math.floor(ms / 1000);
+  if (sec < 60) return "только что";
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min} мин назад`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr} ч назад`;
+  const d = Math.floor(hr / 24);
+  return `${d} дн назад`;
+}
+
+

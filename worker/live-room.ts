@@ -1,5 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type {
+  GameMode,
+  MatchReactionsDTO,
   MatchSnapshotDTO,
   MatchStatus,
   RevealedArtistDTO,
@@ -12,6 +14,12 @@ import type {
 } from "../shared/types";
 import { awardXpAndCoins } from "./auth";
 import { newId } from "./crypto";
+import {
+  activateReferralIfEligible,
+  finalizeMatchProgression,
+  grantAchievement,
+  recordQuestProgress,
+} from "./progression";
 import { notifyMatchResult, notifyMatchStart } from "./telegram-bot";
 import { addSecondsIso, nowUtcIso } from "./time";
 
@@ -50,6 +58,21 @@ interface MatchDbRow {
   event_id: string;
   event_title: string;
   event_mode: EventMode;
+  game_mode?: GameMode;
+  is_blind?: number;
+  is_auto?: number;
+  is_sandbox?: number;
+  duration_hours?: number;
+  mmr_stake?: number;
+  mmr_delta_a?: number | null;
+  mmr_delta_b?: number | null;
+  tie_rule?: string | null;
+  track_a_id?: string | null;
+  track_b_id?: string | null;
+  user_a_id?: string | null;
+  user_b_id?: string | null;
+  poster_square_id?: string | null;
+  poster_story_id?: string | null;
   stage: TournamentStage;
   round_number: number;
   round_label: string;
@@ -89,6 +112,18 @@ interface SubDbRow {
   track2_peaks_json: string;
   track2_duration_sec: number;
   track2_status: string;
+}
+
+interface TrackDbRow {
+  id: string;
+  user_id: string;
+  artist_name: string;
+  title: string;
+  genre: string;
+  cover_key: string | null;
+  peaks_json: string;
+  duration_sec: number;
+  clean_status: string;
 }
 
 export interface RoomActor {
@@ -436,10 +471,62 @@ export class LiveRoomDO extends DurableObject<Env> {
     }
   }
 
-  private buildTrackPreview(matchId: string, side: "A" | "B", token: string, sub: SubDbRow | null, trackNum: number): TrackPreviewDTO | null {
-    if (!sub) return null;
-    const rawPeaks = trackNum === 2 ? sub.track2_peaks_json : sub.track1_peaks_json;
-    const duration = trackNum === 2 ? sub.track2_duration_sec : sub.track1_duration_sec;
+  private async loadReactions(matchId: string, userId: string | null): Promise<MatchReactionsDTO> {
+    const out: MatchReactionsDTO = { A: {}, B: {}, myReactions: [] };
+    try {
+      const rows = await this.env.DB.prepare(
+        `SELECT side, reaction, COUNT(*) AS cnt FROM match_reactions WHERE match_id = ? GROUP BY side, reaction`
+      )
+        .bind(matchId)
+        .all<{ side: "A" | "B"; reaction: string; cnt: number }>();
+      for (const r of rows.results) {
+        out[r.side][r.reaction] = r.cnt;
+      }
+      if (userId) {
+        const mine = await this.env.DB.prepare(
+          `SELECT side, reaction FROM match_reactions WHERE match_id = ? AND user_id = ?`
+        )
+          .bind(matchId, userId)
+          .all<{ side: "A" | "B"; reaction: string }>();
+        out.myReactions = mine.results.map((r) => `${r.side}:${r.reaction}`);
+      }
+    } catch {
+      // Non-fatal if reactions table empty
+    }
+    return out;
+  }
+
+  async broadcastReaction(matchId: string, reactions: { A: Record<string, number>; B: Record<string, number> }): Promise<void> {
+    const payload = JSON.stringify({ type: "reactions", matchId, reactions, serverTimeMs: Date.now() });
+    for (const ws of this.ctx.getWebSockets()) {
+      try {
+        ws.send(payload);
+      } catch {
+        // ignore stale socket
+      }
+    }
+  }
+
+  async scheduleMatchDeadline(matchId: string, eventId: string, votingClosesAt: string): Promise<void> {
+    this.ensureMeta(eventId, false);
+    this.ctx.storage.sql.exec("UPDATE room_meta SET active_match_id = ?, scene = 'voting' WHERE id = 1", matchId);
+    const ms = Date.parse(votingClosesAt);
+    if (Number.isFinite(ms) && ms > Date.now() - 5000) {
+      await this.ctx.storage.setAlarm(Math.max(Date.now() + 1000, ms));
+    }
+  }
+
+  private buildTrackPreview(
+    matchId: string,
+    side: "A" | "B",
+    token: string,
+    sub: SubDbRow | null,
+    trackNum: number,
+    trk: TrackDbRow | null = null
+  ): TrackPreviewDTO | null {
+    if (!sub && !trk) return null;
+    const rawPeaks = trk ? trk.peaks_json : trackNum === 2 ? sub!.track2_peaks_json : sub!.track1_peaks_json;
+    const duration = trk ? trk.duration_sec : trackNum === 2 ? sub!.track2_duration_sec : sub!.track1_duration_sec;
     let peaks: number[] = [];
     try {
       peaks = JSON.parse(rawPeaks) as number[];
@@ -455,17 +542,43 @@ export class LiveRoomDO extends DurableObject<Env> {
     };
   }
 
-  private buildRevealDTO(sub: SubDbRow | null, trackNum: number): RevealedArtistDTO | null {
-    if (!sub) return null;
-    const coverPath = sub.cover_key ? `/media/cover/${sub.cover_key.replace(/^covers\//, "")}` : "";
-    const avatarPath = sub.avatar_key ? `/media/cover/${sub.avatar_key}` : null;
+  private async buildRevealDTO(
+    sub: SubDbRow | null,
+    trackNum: number,
+    trk: TrackDbRow | null = null
+  ): Promise<RevealedArtistDTO | null> {
+    if (!sub && !trk) return null;
+    const uid = trk?.user_id || sub?.user_id || null;
+    let userMeta: { avatar_url: string | null; equipped_frame: string | null } | null = null;
+    if (uid) {
+      userMeta = await this.env.DB.prepare("SELECT avatar_url, equipped_frame FROM users WHERE id = ?")
+        .bind(uid)
+        .first<{ avatar_url: string | null; equipped_frame: string | null }>();
+    }
+    if (trk) {
+      const coverPath = trk.cover_key ? `/media/cover/${trk.cover_key.replace(/^covers\//, "")}` : "";
+      return {
+        submissionId: trk.id,
+        userId: trk.user_id,
+        artistName: trk.artist_name,
+        trackTitle: trk.title,
+        genre: trk.genre,
+        coverUrl: coverPath,
+        avatarUrl: userMeta?.avatar_url || null,
+        equippedFrame: userMeta?.equipped_frame || "default",
+      };
+    }
+    const coverPath = sub!.cover_key ? `/media/cover/${sub!.cover_key.replace(/^covers\//, "")}` : "";
+    const avatarPath = sub!.avatar_key ? `/media/cover/${sub!.avatar_key}` : userMeta?.avatar_url || null;
     return {
-      submissionId: sub.id,
-      artistName: sub.artist_name,
-      trackTitle: trackNum === 2 ? sub.track2_title || sub.track1_title : sub.track1_title,
-      genre: sub.genre,
+      submissionId: sub!.id,
+      userId: sub!.user_id,
+      artistName: sub!.artist_name,
+      trackTitle: trackNum === 2 ? sub!.track2_title || sub!.track1_title : sub!.track1_title,
+      genre: sub!.genre,
       coverUrl: coverPath,
       avatarUrl: avatarPath,
+      equippedFrame: userMeta?.equipped_frame || "default",
     };
   }
 
@@ -514,12 +627,18 @@ export class LiveRoomDO extends DurableObject<Env> {
       await this.syncVotesFromD1IfNeeded(match.id, effectiveRound);
     }
 
-    const [subA, subB, roundCountRow, goldenRow] = await Promise.all([
+    const [subA, subB, trkA, trkB, roundCountRow, goldenRow, reactions] = await Promise.all([
       match.sub_a_id
         ? this.env.DB.prepare("SELECT * FROM submissions WHERE id = ?").bind(match.sub_a_id).first<SubDbRow>()
         : Promise.resolve(null),
       match.sub_b_id
         ? this.env.DB.prepare("SELECT * FROM submissions WHERE id = ?").bind(match.sub_b_id).first<SubDbRow>()
+        : Promise.resolve(null),
+      match.track_a_id
+        ? this.env.DB.prepare("SELECT * FROM artist_tracks WHERE id = ?").bind(match.track_a_id).first<TrackDbRow>()
+        : Promise.resolve(null),
+      match.track_b_id
+        ? this.env.DB.prepare("SELECT * FROM artist_tracks WHERE id = ?").bind(match.track_b_id).first<TrackDbRow>()
         : Promise.resolve(null),
       this.env.DB.prepare("SELECT COUNT(*) AS c FROM matches WHERE event_id = ? AND round_number = ?")
         .bind(eventId, match.round_number)
@@ -527,17 +646,20 @@ export class LiveRoomDO extends DurableObject<Env> {
       this.env.DB.prepare("SELECT saved_sub_id, judge_name FROM golden_saves WHERE match_id = ? LIMIT 1")
         .bind(match.id)
         .first<{ saved_sub_id: string; judge_name: string }>(),
+      this.loadReactions(match.id, att?.userId ?? null),
     ]);
 
     const isPrivileged = att?.role === "host" || att?.role === "admin";
     const isRevealed = effectiveStatus === "revealed";
+    const isBlind = match.is_auto === 1 ? match.is_blind === 1 : true;
+    const canRevealIdentity = !isBlind || isRevealed || isPrivileged;
 
-    const sideA = this.buildTrackPreview(match.id, "A", match.preview_a_token, subA, match.track_a_num);
-    const sideB = this.buildTrackPreview(match.id, "B", match.preview_b_token, subB, match.track_b_num);
+    const sideA = this.buildTrackPreview(match.id, "A", match.preview_a_token, subA, match.track_a_num, trkA);
+    const sideB = this.buildTrackPreview(match.id, "B", match.preview_b_token, subB, match.track_b_num, trkB);
 
-    // STRICT ANONYMITY: Never expose artist names, covers, submissionIds or profile links before reveal (except host/admin).
-    const revealA = isRevealed || isPrivileged ? this.buildRevealDTO(subA, match.track_a_num) : null;
-    const revealB = isRevealed || isPrivileged ? this.buildRevealDTO(subB, match.track_b_num) : null;
+    // STRICT ANONYMITY: Never expose artist names, covers, userIds, submissionIds or profile links before reveal on blind matches.
+    const revealA = canRevealIdentity ? await this.buildRevealDTO(subA, match.track_a_num, trkA) : null;
+    const revealB = canRevealIdentity ? await this.buildRevealDTO(subB, match.track_b_num, trkB) : null;
 
     let scores: ScoreBreakdownDTO | null = null;
     const liveScores = this.computeScoresFromDO(
@@ -608,11 +730,24 @@ export class LiveRoomDO extends DurableObject<Env> {
           }
         : null;
 
+    const userAIdRaw = match.user_a_id || trkA?.user_id || subA?.user_id || null;
+    const userBIdRaw = match.user_b_id || trkB?.user_id || subB?.user_id || null;
+
     return {
       matchId: match.id,
       eventId: match.event_id,
       eventTitle: match.event_title,
       eventMode: match.event_mode,
+      gameMode: (match.game_mode || (match.event_mode === "king_of_arena" ? "king_of_arena" : match.event_mode === "blind_listening" ? "blind_listening" : "tournament")) as GameMode,
+      isBlind,
+      isAuto: match.is_auto === 1,
+      isSandbox: match.is_sandbox === 1,
+      durationHours: Number(match.duration_hours ?? 24),
+      mmrStake: Number(match.mmr_stake ?? 0),
+      mmrDeltaA: isRevealed || isPrivileged ? (match.mmr_delta_a ?? null) : null,
+      mmrDeltaB: isRevealed || isPrivileged ? (match.mmr_delta_b ?? null) : null,
+      userAId: canRevealIdentity ? userAIdRaw : null,
+      userBId: canRevealIdentity ? userBIdRaw : null,
       stage: match.stage,
       roundNumber: match.round_number,
       roundLabel: match.round_label,
@@ -643,6 +778,9 @@ export class LiveRoomDO extends DurableObject<Env> {
         canVote: aSec >= reqA && bSec >= reqB,
       },
       userVote,
+      reactions,
+      posterSquareId: match.poster_square_id ?? null,
+      posterStoryId: match.poster_story_id ?? null,
       stageAudio: {
         playing: meta.stage_playing === 1,
         side: meta.stage_side,
@@ -655,6 +793,32 @@ export class LiveRoomDO extends DurableObject<Env> {
       presenceCount: this.getPresenceCount(),
       hasFullControl: isPrivileged,
     };
+  }
+
+  private async getSideDurations(match: MatchDbRow): Promise<{ durA: number; durB: number }> {
+    let durA = 12;
+    let durB = 12;
+    if (match.track_a_id) {
+      const t = await this.env.DB.prepare("SELECT duration_sec FROM artist_tracks WHERE id = ?").bind(match.track_a_id).first<{ duration_sec: number }>();
+      if (t?.duration_sec) durA = t.duration_sec;
+    } else if (match.sub_a_id) {
+      const s = await this.env.DB.prepare("SELECT track1_duration_sec, track2_duration_sec FROM submissions WHERE id = ?")
+        .bind(match.sub_a_id)
+        .first<{ track1_duration_sec: number; track2_duration_sec: number }>();
+      const d = match.track_a_num === 2 ? s?.track2_duration_sec : s?.track1_duration_sec;
+      if (d) durA = d;
+    }
+    if (match.track_b_id) {
+      const t = await this.env.DB.prepare("SELECT duration_sec FROM artist_tracks WHERE id = ?").bind(match.track_b_id).first<{ duration_sec: number }>();
+      if (t?.duration_sec) durB = t.duration_sec;
+    } else if (match.sub_b_id) {
+      const s = await this.env.DB.prepare("SELECT track1_duration_sec, track2_duration_sec FROM submissions WHERE id = ?")
+        .bind(match.sub_b_id)
+        .first<{ track1_duration_sec: number; track2_duration_sec: number }>();
+      const d = match.track_b_num === 2 ? s?.track2_duration_sec : s?.track1_duration_sec;
+      if (d) durB = d;
+    }
+    return { durA, durB };
   }
 
   /**
@@ -702,20 +866,8 @@ export class LiveRoomDO extends DurableObject<Env> {
     );
 
     const match = await this.loadMatchRow(eventId, matchId);
-    const threshold = match?.listen_threshold_sec ?? 10;
-    const subA = match?.sub_a_id
-      ? await this.env.DB.prepare("SELECT track1_duration_sec, track2_duration_sec FROM submissions WHERE id = ?")
-          .bind(match.sub_a_id)
-          .first<{ track1_duration_sec: number; track2_duration_sec: number }>()
-      : null;
-    const subB = match?.sub_b_id
-      ? await this.env.DB.prepare("SELECT track1_duration_sec, track2_duration_sec FROM submissions WHERE id = ?")
-          .bind(match.sub_b_id)
-          .first<{ track1_duration_sec: number; track2_duration_sec: number }>()
-      : null;
-
-    const durA = match?.track_a_num === 2 ? subA?.track2_duration_sec : subA?.track1_duration_sec;
-    const durB = match?.track_b_num === 2 ? subB?.track2_duration_sec : subB?.track1_duration_sec;
+    const threshold = match?.listen_threshold_sec ?? 8;
+    const { durA, durB } = match ? await this.getSideDurations(match) : { durA: 12, durB: 12 };
     const requiredA = Math.min(threshold, Math.max(2, Math.floor((durA || 12) - 0.5)));
     const requiredB = Math.min(threshold, Math.max(2, Math.floor((durB || 12) - 0.5)));
 
@@ -736,7 +888,8 @@ export class LiveRoomDO extends DurableObject<Env> {
     isRehearsal: boolean,
     actor: RoomActor,
     side: "A" | "B",
-    voterKind: "audience" | "judge"
+    voterKind: "audience" | "judge",
+    ipHash?: string | null
   ): Promise<{ ok: true; snapshot: MatchSnapshotDTO | null } | { ok: false; status: number; error: string; message: string }> {
     const meta = this.ensureMeta(eventId, isRehearsal);
     const match = await this.loadMatchRow(eventId, matchId);
@@ -755,6 +908,22 @@ export class LiveRoomDO extends DurableObject<Env> {
       return { ok: false, status: 409, error: "voting_deadline_passed", message: "Время голосования вышло" };
     }
 
+    // Prohibition of self-voting on real matches
+    if (!isRehearsal && match.is_sandbox !== 1) {
+      let isParticipant = match.user_a_id === actor.userId || match.user_b_id === actor.userId;
+      if (!isParticipant && (match.sub_a_id || match.sub_b_id)) {
+        const ownSub = await this.env.DB.prepare(
+          "SELECT id FROM submissions WHERE (id = ? OR id = ?) AND user_id = ? LIMIT 1"
+        )
+          .bind(match.sub_a_id || "", match.sub_b_id || "", actor.userId)
+          .first<{ id: string }>();
+        if (ownSub) isParticipant = true;
+      }
+      if (isParticipant) {
+        return { ok: false, status: 403, error: "self_vote_forbidden", message: "Нельзя голосовать в собственном баттле" };
+      }
+    }
+
     if (voterKind === "judge") {
       const trusted = (actor.role === "judge" && Boolean(actor.trustedJudgeKey)) || actor.role === "admin";
       if (!trusted) {
@@ -770,18 +939,7 @@ export class LiveRoomDO extends DurableObject<Env> {
         )
         .toArray()[0];
 
-      const subA = match.sub_a_id
-        ? await this.env.DB.prepare("SELECT track1_duration_sec, track2_duration_sec FROM submissions WHERE id = ?")
-            .bind(match.sub_a_id)
-            .first<{ track1_duration_sec: number; track2_duration_sec: number }>()
-        : null;
-      const subB = match.sub_b_id
-        ? await this.env.DB.prepare("SELECT track1_duration_sec, track2_duration_sec FROM submissions WHERE id = ?")
-            .bind(match.sub_b_id)
-            .first<{ track1_duration_sec: number; track2_duration_sec: number }>()
-        : null;
-      const durA = match.track_a_num === 2 ? subA?.track2_duration_sec : subA?.track1_duration_sec;
-      const durB = match.track_b_num === 2 ? subB?.track2_duration_sec : subB?.track1_duration_sec;
+      const { durA, durB } = await this.getSideDurations(match);
       const reqA = Math.min(match.listen_threshold_sec, Math.max(2, Math.floor((durA || 12) - 0.5)));
       const reqB = Math.min(match.listen_threshold_sec, Math.max(2, Math.floor((durB || 12) - 0.5)));
       const aSec = (listenRow?.a_ms ?? 0) / 1000;
@@ -798,6 +956,34 @@ export class LiveRoomDO extends DurableObject<Env> {
     }
 
     const now = nowUtcIso();
+    // Anti-cheat: IP burst check
+    if (!isRehearsal && ipHash) {
+      const minuteAgo = new Date(Date.now() - 60_000).toISOString();
+      const burstRow = await this.env.DB.prepare(
+        `SELECT COUNT(*) AS c FROM vote_audit_flags WHERE match_id = ? AND ip_hash = ? AND created_at >= ?`
+      )
+        .bind(match.id, ipHash, minuteAgo)
+        .first<{ c: number }>();
+      if ((burstRow?.c ?? 0) >= 15) {
+        return { ok: false, status: 429, error: "suspicious_burst", message: "Слишком много голосов с одного адреса" };
+      }
+      const recentVotes = this.ctx.storage.sql
+        .exec<{ c: number }>(
+          "SELECT COUNT(*) AS c FROM room_votes WHERE match_id = ? AND created_at >= ?",
+          match.id,
+          minuteAgo
+        )
+        .one().c;
+      if (recentVotes >= 10) {
+        await this.env.DB.prepare(
+          `INSERT INTO vote_audit_flags (id, match_id, voter_telegram_id, voter_user_id, ip_hash, severity, reason_code, details, created_at)
+           VALUES (?, ?, ?, ?, ?, 'medium', 'rapid_vote_burst', ?, ?)`
+        )
+          .bind(newId("flg"), match.id, actor.telegramId, actor.userId, ipHash, `${recentVotes} голосов за минуту`, now)
+          .run();
+      }
+    }
+
     // Atomic deduplication via SQLite PRIMARY KEY inside serialized DO
     const existingVote = this.ctx.storage.sql
       .exec<{ side: string }>(
@@ -835,15 +1021,24 @@ export class LiveRoomDO extends DurableObject<Env> {
         .bind(newId("vote"), match.id, effectiveRound, actor.telegramId, voterKind, judgeName, side, now)
         .run();
 
-      // Award participation XP/Coins idempotently
-      await awardXpAndCoins(
-        this.env,
-        actor.userId,
-        voterKind === "judge" ? 30 : 15,
-        voterKind === "judge" ? 20 : 10,
-        voterKind === "judge" ? "Оценка жюри" : "Голос в слепой дуэли",
-        `vote:${match.id}:r${effectiveRound}:${actor.userId}:${voterKind}`
-      );
+      if (match.is_sandbox !== 1) {
+        // Award participation XP/Coins idempotently
+        await awardXpAndCoins(
+          this.env,
+          actor.userId,
+          voterKind === "judge" ? 30 : 15,
+          voterKind === "judge" ? 20 : 10,
+          voterKind === "judge" ? "Оценка жюри" : "Голос в дуэли CXRNER ARENA",
+          `vote:${match.id}:r${effectiveRound}:${actor.userId}:${voterKind}`
+        );
+        this.ctx.waitUntil(
+          Promise.all([
+            recordQuestProgress(this.env, actor.userId, "vote", 1),
+            grantAchievement(this.env, actor.userId, "ach_first_vote"),
+            activateReferralIfEligible(this.env, actor.userId, ipHash),
+          ])
+        );
+      }
     }
 
     this.bumpVersion();
@@ -1135,6 +1330,23 @@ export class LiveRoomDO extends DurableObject<Env> {
       }
       winnerSide = explicitWinner;
       finalReason = reason || (score.totalA === score.totalB ? "Мотивированное решение ведущего при ничьей" : "Решение ведущего");
+    } else if (match.is_auto === 1) {
+      // Autonomous 24/7 matches decide strictly by audience majority (plus judge votes if any)
+      const autoScoreA = score.audienceA + score.judgePointsA * 100;
+      const autoScoreB = score.audienceB + score.judgePointsB * 100;
+      if (autoScoreA > autoScoreB) {
+        winnerSide = "A";
+        finalReason = finalReason || "Победа по итогам голосования аудитории";
+      } else if (autoScoreB > autoScoreA) {
+        winnerSide = "B";
+        finalReason = finalReason || "Победа по итогам голосования аудитории";
+      } else if (match.tie_rule === "champion_keeps" || match.game_mode === "king_of_arena") {
+        winnerSide = "A";
+        finalReason = "Ничья — трон остаётся у действующего чемпиона";
+      } else {
+        winnerSide = "TIE";
+        finalReason = "Ничья по итогам голосования";
+      }
     } else if (score.totalA > score.totalB) {
       winnerSide = "A";
       finalReason = finalReason || "Победа по итогам голосования";
@@ -1193,39 +1405,43 @@ export class LiveRoomDO extends DurableObject<Env> {
       .run();
 
     // Advance winner to next bracket match idempotently
-    if (winnerSubId && match.next_match_id && match.next_match_slot) {
+    if (winnerSide !== "TIE" && match.next_match_id && match.next_match_slot) {
+      const winnerUserId = winnerSide === "A" ? match.user_a_id : match.user_b_id;
       const col = match.next_match_slot === "A" ? "sub_a_id" : "sub_b_id";
-      await this.env.DB.prepare(`UPDATE matches SET ${col} = ?, updated_at = ? WHERE id = ?`)
-        .bind(winnerSubId, now, match.next_match_id)
-        .run();
+      const userCol = match.next_match_slot === "A" ? "user_a_id" : "user_b_id";
+      if (winnerSubId) {
+        await this.env.DB.prepare(`UPDATE matches SET ${col} = ?, ${userCol} = COALESCE(?, ${userCol}), updated_at = ? WHERE id = ?`)
+          .bind(winnerSubId, winnerUserId ?? null, now, match.next_match_id)
+          .run();
+      }
     }
 
     // Update King of the Arena throne if applicable
-    if (match.event_mode === "king_of_arena") {
-      await this.updateKingThroneOnPublish(eventId, match, winnerSide, now);
+    if (match.game_mode === "king_of_arena" || match.event_mode === "king_of_arena") {
+      if (match.is_sandbox !== 1) {
+        await this.updateKingThroneOnPublish(eventId, match, winnerSide, now);
+      }
     }
 
-    // Award winner XP / Win count / Coins idempotently
+    // Idempotent progression (XP, Coins, MMR, streaks, achievements, quests, posters, feed, notifications)
     const alreadyProcessed = this.ctx.storage.sql
       .exec<{ key: string }>("SELECT key FROM room_idempotency WHERE key = ?", idempKey)
       .toArray()[0];
 
-    if (!alreadyProcessed && winnerSubId) {
-      const winSub = await this.env.DB.prepare("SELECT user_id, artist_name FROM submissions WHERE id = ?")
-        .bind(winnerSubId)
-        .first<{ user_id: string; artist_name: string }>();
-      if (winSub) {
-        await this.env.DB.prepare("UPDATE users SET wins = wins + 1, updated_at = ? WHERE id = ?")
-          .bind(now, winSub.user_id)
-          .run();
-        await awardXpAndCoins(this.env, winSub.user_id, 120, 80, "Победа в паре CXRNER ARENA", `win:${match.id}:${winnerSubId}`);
-        // Grant badge achievement on first win
-        await this.env.DB.prepare(
-          `INSERT OR IGNORE INTO user_achievements (user_id, achievement_id, seen_in_profile, earned_at)
-           VALUES (?, 'ach_first_win', 0, ?)`
-        )
-          .bind(winSub.user_id, now)
-          .run();
+    if (!alreadyProcessed && match.is_sandbox !== 1) {
+      if (match.is_auto === 1 || (match.user_a_id && match.user_b_id) || (match.sub_a_id && match.sub_b_id)) {
+        await finalizeMatchProgression(this.env, match.id, winnerSide, { isSandbox: match.is_sandbox === 1 });
+      } else if (winnerSubId) {
+        const winSub = await this.env.DB.prepare("SELECT user_id, artist_name FROM submissions WHERE id = ?")
+          .bind(winnerSubId)
+          .first<{ user_id: string; artist_name: string }>();
+        if (winSub) {
+          await this.env.DB.prepare("UPDATE users SET wins = wins + 1, updated_at = ? WHERE id = ?")
+            .bind(now, winSub.user_id)
+            .run();
+          await awardXpAndCoins(this.env, winSub.user_id, 120, 80, "Победа в паре CXRNER ARENA", `win:${match.id}:${winnerSubId}`);
+          await grantAchievement(this.env, winSub.user_id, "ach_first_win");
+        }
       }
       this.ctx.storage.sql.exec(
         "INSERT OR IGNORE INTO room_idempotency (key, result_json, created_at) VALUES (?, ?, ?)",
@@ -1247,17 +1463,19 @@ export class LiveRoomDO extends DurableObject<Env> {
     this.ctx.storage.sql.exec("UPDATE room_meta SET active_match_id = ?, scene = 'reveal' WHERE id = 1", match.id);
     this.bumpVersion();
     await this.broadcastSnapshot(eventId, match.id, false);
-    this.ctx.waitUntil(
-      notifyMatchResult(
-        this.env,
-        match.id,
-        match.sub_a_id,
-        match.sub_b_id,
-        winnerSide === "TIE"
-          ? "Итоги твоей пары опубликованы: ничья."
-          : `Итоги твоей пары опубликованы! Победила сторона ${winnerSide}.`
-      )
-    );
+    if (match.is_auto !== 1) {
+      this.ctx.waitUntil(
+        notifyMatchResult(
+          this.env,
+          match.id,
+          match.sub_a_id,
+          match.sub_b_id,
+          winnerSide === "TIE"
+            ? "Итоги твоей пары опубликованы: ничья."
+            : `Итоги твоей пары опубликованы! Победила сторона ${winnerSide}.`
+        )
+      );
+    }
 
     const snap = await this.getSnapshot(eventId, match.id, false, actor);
     return { ok: true, snapshot: snap };
@@ -1272,23 +1490,44 @@ export class LiveRoomDO extends DurableObject<Env> {
     const throne = await this.env.DB.prepare("SELECT * FROM king_throne WHERE event_id = ?")
       .bind(eventId)
       .first<{ champion_name: string; defenses: number }>();
+
     const subB = match.sub_b_id
-      ? await this.env.DB.prepare("SELECT id, artist_name, track1_title, cover_key FROM submissions WHERE id = ?")
+      ? await this.env.DB.prepare("SELECT id, user_id, artist_name, track1_title, cover_key FROM submissions WHERE id = ?")
           .bind(match.sub_b_id)
-          .first<{ id: string; artist_name: string; track1_title: string; cover_key: string | null }>()
+          .first<{ id: string; user_id: string; artist_name: string; track1_title: string; cover_key: string | null }>()
       : null;
-    if (winnerSide === "B" && subB) {
+    const trkB = match.track_b_id
+      ? await this.env.DB.prepare("SELECT id, user_id, artist_name, title, cover_key FROM artist_tracks WHERE id = ?")
+          .bind(match.track_b_id)
+          .first<{ id: string; user_id: string; artist_name: string; title: string; cover_key: string | null }>()
+      : null;
+
+    const chalName = trkB?.artist_name || subB?.artist_name || "Претендент";
+    if (winnerSide === "B" && (trkB || subB)) {
       await this.env.DB.prepare(
-        `UPDATE king_throne SET champion_sub_id = ?, champion_name = ?, champion_track = ?, champion_cover_key = ?, defenses = 0, updated_at = ?
+        `UPDATE king_throne
+         SET champion_sub_id = ?, champion_track_id = ?, champion_user_id = ?,
+             champion_name = ?, champion_track = ?, champion_cover_key = ?,
+             defenses = 0, reign_started_at = ?, updated_at = ?
          WHERE event_id = ?`
       )
-        .bind(subB.id, subB.artist_name, subB.track1_title, subB.cover_key, now, eventId)
+        .bind(
+          subB?.id ?? null,
+          trkB?.id ?? null,
+          trkB?.user_id ?? subB?.user_id ?? null,
+          chalName,
+          trkB?.title ?? subB?.track1_title ?? "",
+          trkB?.cover_key ?? subB?.cover_key ?? null,
+          now,
+          now,
+          eventId
+        )
         .run();
       await this.env.DB.prepare(
         `INSERT INTO king_history (id, event_id, champion_name, challenger_name, result, defenses_after, created_at)
          VALUES (?, ?, ?, ?, ?, 0, ?)`
       )
-        .bind(newId("kh"), eventId, throne?.champion_name ?? "Чемпион", subB.artist_name, `Новый чемпион: ${subB.artist_name}`, now)
+        .bind(newId("kh"), eventId, throne?.champion_name ?? "Чемпион", chalName, `Новый чемпион: ${chalName}`, now)
         .run();
     } else if (throne) {
       const nextDef = throne.defenses + 1;
@@ -1299,7 +1538,7 @@ export class LiveRoomDO extends DurableObject<Env> {
         `INSERT INTO king_history (id, event_id, champion_name, challenger_name, result, defenses_after, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)`
       )
-        .bind(newId("kh"), eventId, throne.champion_name, subB?.artist_name ?? "Претендент", "Трон защищён", nextDef, now)
+        .bind(newId("kh"), eventId, throne.champion_name, chalName, "Трон защищён", nextDef, now)
         .run();
     }
   }
@@ -1345,8 +1584,8 @@ export class LiveRoomDO extends DurableObject<Env> {
     }
 
     if (match.status === "voting") {
-      if (match.event_mode === "blind_listening" || match.event_mode === "king_of_arena") {
-        // Autonomous modes auto-reveal on deadline
+      if (match.is_auto === 1 || match.event_mode === "blind_listening" || match.event_mode === "king_of_arena") {
+        // Autonomous matches & modes auto-publish on deadline
         await this.publishMatchInternal(meta.event_id, match, false, systemActor, null, "Автоматическое раскрытие по дедлайну", false);
       } else {
         await this.env.DB.prepare(

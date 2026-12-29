@@ -1,400 +1,238 @@
-import { motion } from "motion/react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import type { UserRole } from "../../shared/types";
-import { AnimatedNumber } from "../components/AnimatedNumber";
 import { AppShell } from "../components/AppShell";
-import { IconCheck, IconEdit, IconFlag, IconShield, IconSpark, IconTrophy } from "../components/Icons";
+import { IconPause, IconPlay, IconSwords, IconTrophy } from "../components/Icons";
+import { MatchmakingModal } from "../components/MatchmakingModal";
 import { SafeAvatar } from "../components/SafeAvatar";
 import { apiFetch } from "../lib/api";
 import { useApp } from "../lib/appContext";
-import { MOTION_EASE } from "../lib/motion";
 import { triggerHaptic } from "../lib/telegram";
-import { formatBishkek } from "../lib/time";
 
-interface PublicProfileResponse {
-  profile: {
+interface PublicUserResp {
+  user: {
     id: string;
     displayName: string;
     username: string | null;
-    role: UserRole;
+    role: string;
     avatarUrl: string | null;
     bio: string;
     genres: string[];
     roles: string[];
     collabOpen: boolean;
-    xp: number;
     wins: number;
-    rank: { current: string; next: string | null; progress: number; remaining: number };
-    createdAt: string;
-    isMe: boolean;
-    contactHandle: string | null;
-    collabStatus: string | null;
-    incomingRequestId: string | null;
-    submissionsCount: number;
+    xp: number;
+    rank: { current: string };
   };
-  achievements: Array<{ id: string; title: string; description: string; icon_key: string; earned_at: string }>;
-  recentMatches: Array<{
+  history: Array<{
     matchId: string;
-    eventId: string;
     eventTitle: string;
     roundLabel: string;
-    pairNumber: number;
-    artistA: string;
-    artistB: string;
-    winnerSide: "A" | "B" | "TIE" | null;
-    scoreA: number | null;
-    scoreB: number | null;
-    userSide: "A" | "B";
     won: boolean;
-    publishedAt: string | null;
+    opponentName: string;
   }>;
 }
 
-const RANK_TIERS = ["Rookie", "Underground", "Rising", "Pro", "Elite", "Legend"];
-const ROLE_LABELS: Record<UserRole, string> = {
-  listener: "Слушатель",
-  artist: "Артист",
-  judge: "Жюри",
-  host: "Ведущий",
-  admin: "Админ",
+interface PublicExtras {
+  followersCount: number;
+  followingCount: number;
+  isFollowing: boolean;
+  mmr: number;
+  peakMmr: number;
+  division: { current: string; color: string };
+  losses: number;
+  draws: number;
+  winStreak: number;
+  bestStreak: number;
+  equippedFrame: string;
+  equippedBanner: string;
+  equippedTitle: string;
+  publicDemos: Array<{
+    id: string;
+    title: string;
+    genre: string;
+    durationSec: number;
+    previewUrl: string;
+    winsCount: number;
+    battlesCount: number;
+  }>;
+}
+
+const BANNER_IMAGES: Record<string, string> = {
+  nebula: "/art/profile-banner.webp",
+  obsidian_throne: "/art/hero-king.webp",
+  quantum_grid: "/art/hero-challenge.webp",
 };
 
 export function UserProfilePage() {
   const { userId = "" } = useParams();
-  const { user: viewer, setAmbientMode } = useApp();
-  const [data, setData] = useState<PublicProfileResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [notFound, setNotFound] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
+  const { user: me } = useApp();
 
-  useEffect(() => {
-    setAmbientMode("neutral");
-  }, [setAmbientMode]);
+  const [data, setData] = useState<PublicUserResp | null>(null);
+  const [extras, setExtras] = useState<PublicExtras | null>(null);
+  const [challengeOpen, setChallengeOpen] = useState(false);
+  const [playingId, setPlayingId] = useState<string | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const load = useCallback(async () => {
-    if (!userId) return;
-    setLoading(true);
-    setNotFound(false);
-    try {
-      const res = await apiFetch<PublicProfileResponse>(`/api/users/${encodeURIComponent(userId)}`);
-      setData(res);
-    } catch {
-      setNotFound(true);
-    } finally {
-      setLoading(false);
-    }
+    const [uRes, eRes] = await Promise.allSettled([
+      apiFetch<PublicUserResp>(`/api/users/${encodeURIComponent(userId)}`),
+      apiFetch<PublicExtras>(`/api/users/${encodeURIComponent(userId)}/public-extras`),
+    ]);
+    if (uRes.status === "fulfilled") setData(uRes.value);
+    if (eRes.status === "fulfilled") setExtras(eRes.value);
   }, [userId]);
 
   useEffect(() => {
     void load();
+    return () => {
+      audioRef.current?.pause();
+    };
   }, [load]);
 
-  const sendCollab = async () => {
-    if (!data) return;
-    try {
-      await apiFetch("/api/network/request", {
-        method: "POST",
-        body: JSON.stringify({ toUserId: data.profile.id, message: "Хочу предложить коллаб" }),
-      });
-      triggerHaptic("success");
-      setMsg("Запрос на коллаб отправлен. Контакт раскроется после взаимного согласия.");
-      await load();
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : "Не удалось отправить запрос");
-    }
+  const toggleFollow = async () => {
+    if (!me || !extras) return;
+    triggerHaptic("light");
+    const res = await apiFetch<{ ok: true; following: boolean }>(`/api/follow/${userId}`, { method: "POST" });
+    setExtras({
+      ...extras,
+      isFollowing: res.following,
+      followersCount: extras.followersCount + (res.following ? 1 : -1),
+    });
   };
 
-  const respondCollab = async (accept: boolean) => {
-    const reqId = data?.profile.incomingRequestId;
-    if (!reqId) return;
-    try {
-      await apiFetch(`/api/network/request/${reqId}/respond`, {
-        method: "POST",
-        body: JSON.stringify({ accept }),
-      });
-      triggerHaptic("success");
-      setMsg(accept ? "Запрос принят! Контакты теперь открыты." : "Запрос отклонён.");
-      await load();
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : "Ошибка ответа");
+  const togglePlay = (id: string, url: string) => {
+    if (playingId === id) {
+      audioRef.current?.pause();
+      setPlayingId(null);
+      return;
     }
+    if (!audioRef.current) audioRef.current = new Audio();
+    audioRef.current.src = url;
+    audioRef.current.onended = () => setPlayingId(null);
+    void audioRef.current.play().catch(() => {});
+    setPlayingId(id);
   };
 
-  const sendReport = async () => {
-    if (!data) return;
-    try {
-      await apiFetch("/api/network/report", {
-        method: "POST",
-        body: JSON.stringify({ targetUserId: data.profile.id, kind: "report", reason: "Жалоба из профиля пользователя" }),
-      });
-      triggerHaptic("light");
-      setMsg("Жалоба отправлена модераторам.");
-    } catch (err) {
-      setMsg(err instanceof Error ? err.message : "Ошибка отправки жалобы");
-    }
-  };
-
-  if (loading) {
+  if (!data) {
     return (
-      <AppShell title="Профиль участника" showBack>
-        <div className="liquid-glass" style={{ borderRadius: 28, height: 320, opacity: 0.55 }} />
+      <AppShell title="Профиль" showBack>
+        <div className="skeleton-shimmer" style={{ height: 220, borderRadius: 24 }} />
       </AppShell>
     );
   }
 
-  if (notFound || !data) {
-    return (
-      <AppShell title="Профиль участника" showBack>
-        <div className="liquid-glass liquid-glass--chrome" style={{ borderRadius: 26, padding: 28, textAlign: "center" }}>
-          <h2 style={{ margin: "0 0 8px", fontSize: 20, fontWeight: 800 }}>Профиль не найден</h2>
-          <p style={{ margin: "0 0 16px", fontSize: 13.5, color: "var(--text-secondary)" }}>
-            Пользователь мог быть удалён или ссылка неверна.
-          </p>
-          <Link to="/ranking" className="btn-milky">Открыть рейтинг</Link>
-        </div>
-      </AppShell>
-    );
-  }
-
-  const p = data.profile;
-  const tierIndex = Math.max(0, RANK_TIERS.indexOf(p.rank.current));
-  const frameClass = tierIndex >= 5 ? "rank-frame--gold" : tierIndex >= 3 ? "rank-frame--silver" : "";
-  const viewerIsAdmin = Boolean(viewer && (viewer.role === "admin" || viewer.role === "host"));
+  const u = data.user;
+  const bannerImg = BANNER_IMAGES[extras?.equippedBanner || "nebula"] || "/art/profile-banner.webp";
+  const frameClass = extras?.equippedFrame && extras.equippedFrame !== "default" ? `rank-frame rank-frame--${extras.equippedFrame}` : "";
 
   return (
-    <AppShell title={p.displayName} showBack>
-      <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-        {msg && (
-          <div className="pill pill--ok" style={{ height: "auto", padding: "10px 14px", borderRadius: 14 }}>
-            {msg}
+    <AppShell title={u.displayName} showBack>
+      <div className="col" style={{ gap: 14 }}>
+        {/* Custom Banner & Avatar Hero */}
+        <section className="cosmic-card-chamfer" style={{ overflow: "hidden" }}>
+          <div style={{ position: "relative", height: 118 }}>
+            <img src={bannerImg} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", opacity: 0.72 }} />
+            <div style={{ position: "absolute", inset: 0, background: "linear-gradient(180deg, rgba(6,4,14,0.12) 0%, rgba(12,9,24,0.96) 100%)" }} />
           </div>
-        )}
-
-        {/* Hero Profile Card */}
-        <motion.section
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4, ease: MOTION_EASE }}
-          className="liquid-glass liquid-glass--a"
-          style={{ borderRadius: 28, overflow: "hidden" }}
-        >
-          <div style={{ height: 124, position: "relative" }}>
-            <img src="/art/profile-banner.webp" alt="" aria-hidden="true" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-            <div style={{ position: "absolute", inset: 0, background: "linear-gradient(180deg, rgba(4,3,8,0.16) 0%, rgba(12,9,22,0.92) 100%)" }} />
-            <span className="pill pill--chrome" style={{ position: "absolute", top: 12, right: 12, height: 24, fontSize: 10.5 }}>
-              Ур. {tierIndex + 1} · {p.rank.current}
-            </span>
-          </div>
-
-          <div style={{ padding: "0 18px 18px", marginTop: -38, position: "relative", zIndex: 2 }}>
+          <div style={{ padding: "0 16px 18px", marginTop: -38, position: "relative", zIndex: 2 }}>
             <div className="row-between" style={{ alignItems: "flex-end" }}>
-              <div className={`rank-frame ${frameClass}`} style={{ width: 78, height: 78 }}>
-                <SafeAvatar src={p.avatarUrl} alt={p.displayName} size="100%" fontSize={28} background="#0B0814" />
+              <div className={frameClass} style={{ width: 82, height: 82, borderRadius: "50%" }}>
+                <SafeAvatar src={u.avatarUrl} alt={u.displayName} size="100%" fontSize={28} />
               </div>
-              <div className="row" style={{ gap: 6 }}>
-                <span className={`pill ${p.role === "admin" ? "pill--gold" : p.role === "host" ? "pill--warn" : p.role === "judge" ? "pill--a" : "pill--chrome"}`}>
-                  {ROLE_LABELS[p.role]}
-                </span>
-                {p.collabOpen && <span className="pill pill--b">Коллаб</span>}
-              </div>
-            </div>
-
-            <div style={{ marginTop: 12 }}>
-              <h1 style={{ margin: 0, fontSize: 24, fontWeight: 800, letterSpacing: "-0.03em" }}>{p.displayName}</h1>
-              {p.username && (
-                <div style={{ fontSize: 12.5, color: "var(--text-secondary)", marginTop: 2 }}>@{p.username}</div>
-              )}
-              {p.bio && (
-                <p style={{ margin: "8px 0 0", fontSize: 13.5, color: "var(--text-secondary)", lineHeight: 1.45 }}>{p.bio}</p>
-              )}
-            </div>
-
-            {(p.genres.length > 0 || p.roles.length > 0) && (
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
-                {p.genres.map((g) => (
-                  <span key={`g-${g}`} className="pill pill--a" style={{ height: 22, fontSize: 10.5 }}>{g}</span>
-                ))}
-                {p.roles.map((r) => (
-                  <span key={`r-${r}`} className="pill" style={{ height: 22, fontSize: 10.5 }}>{r}</span>
-                ))}
-              </div>
-            )}
-
-            {/* Animated XP Bar */}
-            <div style={{ marginTop: 14 }}>
-              <div className="row-between" style={{ fontSize: 12, color: "var(--text-secondary)", marginBottom: 6 }}>
-                <AnimatedNumber value={p.xp} suffix=" XP" />
-                <span className="tabular">{p.rank.next ? `До ${p.rank.next}: ${p.rank.remaining} XP` : "Макс. ранг"}</span>
-              </div>
-              <div style={{ height: 7, borderRadius: 99, background: "rgba(255,255,255,0.1)", overflow: "hidden" }}>
-                <motion.span
-                  initial={{ width: 0 }}
-                  animate={{ width: `${Math.max(4, Math.round(p.rank.progress * 100))}%` }}
-                  transition={{ duration: 0.72, ease: MOTION_EASE }}
-                  style={{ display: "block", height: "100%", borderRadius: 99, background: "linear-gradient(90deg, #923DFF, #6ADFFF)" }}
-                />
-              </div>
-            </div>
-
-            {/* 3-stat strip */}
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, marginTop: 14 }}>
-              <div style={{ borderRadius: 16, padding: "10px 8px", background: "rgba(255,255,255,0.045)", border: "1px solid rgba(255,255,255,0.08)", textAlign: "center" }}>
-                <div style={{ fontSize: 20, fontWeight: 800 }}><AnimatedNumber value={p.wins} /></div>
-                <div style={{ fontSize: 10.5, color: "var(--text-secondary)", fontWeight: 600 }}>Победы</div>
-              </div>
-              <div style={{ borderRadius: 16, padding: "10px 8px", background: "rgba(255,255,255,0.045)", border: "1px solid rgba(255,255,255,0.08)", textAlign: "center" }}>
-                <div style={{ fontSize: 20, fontWeight: 800, color: "#D4B3FF" }}><AnimatedNumber value={p.xp} /></div>
-                <div style={{ fontSize: 10.5, color: "var(--text-secondary)", fontWeight: 600 }}>Опыт XP</div>
-              </div>
-              <div style={{ borderRadius: 16, padding: "10px 8px", background: "rgba(255,255,255,0.045)", border: "1px solid rgba(255,255,255,0.08)", textAlign: "center" }}>
-                <div style={{ fontSize: 20, fontWeight: 800, color: "var(--accent-b)" }}><AnimatedNumber value={p.submissionsCount} /></div>
-                <div style={{ fontSize: 10.5, color: "var(--text-secondary)", fontWeight: 600 }}>Заявок</div>
-              </div>
-            </div>
-
-            {/* Contact / Actions */}
-            <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 14 }}>
-              {p.contactHandle && (
-                <div className="pill pill--ok" style={{ height: 34, padding: "0 14px", fontSize: 12.5, justifyContent: "center" }}>
-                  <IconCheck size={14} />
-                  Контакт: {p.contactHandle}
-                </div>
-              )}
-
-              {p.isMe ? (
-                <Link to="/profile" className="btn-milky" style={{ width: "100%" }}>
-                  <IconEdit size={15} />
-                  Редактировать профиль
-                </Link>
-              ) : p.incomingRequestId ? (
+              {me && me.id !== u.id && (
                 <div className="row" style={{ gap: 8 }}>
-                  <button type="button" className="btn-milky" style={{ flex: 1 }} onClick={() => void respondCollab(true)}>
-                    Принять коллаб
+                  <button type="button" className="btn-ghost" style={{ minHeight: 38, padding: "0 14px", fontSize: 12.5 }} onClick={toggleFollow}>
+                    {extras?.isFollowing ? "Вы подписаны" : "Подписаться"}
                   </button>
-                  <button type="button" className="btn-ghost" onClick={() => void respondCollab(false)}>
-                    Отказ
-                  </button>
-                </div>
-              ) : viewer ? (
-                <div className="row" style={{ gap: 8 }}>
-                  <button
-                    type="button"
-                    className={p.collabStatus === "pending" ? "btn-ghost" : "btn-milky"}
-                    style={{ flex: 1 }}
-                    disabled={p.collabStatus === "pending" || p.collabStatus === "accepted"}
-                    onClick={() => void sendCollab()}
-                  >
-                    <IconSpark size={15} />
-                    {p.collabStatus === "accepted"
-                      ? "Коллаб активен"
-                      : p.collabStatus === "pending"
-                        ? "Запрос отправлен"
-                        : "Запросить коллаб"}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    aria-label="Пожаловаться"
-                    style={{ minWidth: 44, padding: "0 12px", color: "var(--text-muted)" }}
-                    onClick={() => void sendReport()}
-                  >
-                    <IconFlag size={15} />
+                  <button type="button" className="cosmic-btn-radar" style={{ minHeight: 38, padding: "0 14px", fontSize: 12.5 }} onClick={() => setChallengeOpen(true)}>
+                    <IconSwords size={14} /> Вызвать
                   </button>
                 </div>
-              ) : null}
-
-              {viewerIsAdmin && (
-                <Link
-                  to={`/admin?tab=users&q=${encodeURIComponent(p.username || p.displayName)}`}
-                  className="btn-ghost"
-                  style={{ width: "100%", minHeight: 38, fontSize: 12.5 }}
-                >
-                  <IconShield size={14} />
-                  Управление в Админке
-                </Link>
               )}
+            </div>
+
+            <div style={{ fontSize: 22, fontWeight: 900, marginTop: 10 }}>{u.displayName}</div>
+            <div style={{ fontSize: 12, color: "var(--gold)", fontWeight: 800 }}>
+              {extras?.equippedTitle || "Игрок арены"} {u.username ? `· @${u.username}` : ""}
+            </div>
+            {u.bio && <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: "8px 0 0" }}>{u.bio}</p>}
+
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6, marginTop: 14 }}>
+              <div className="liquid-glass" style={{ padding: "8px 6px", borderRadius: 12, textAlign: "center" }}>
+                <div className="tabular" style={{ fontSize: 15, fontWeight: 900, color: extras?.division.color }}>{extras?.mmr ?? 1000}</div>
+                <div style={{ fontSize: 10, color: "var(--text-secondary)" }}>MMR</div>
+              </div>
+              <div className="liquid-glass" style={{ padding: "8px 6px", borderRadius: 12, textAlign: "center" }}>
+                <div className="tabular" style={{ fontSize: 15, fontWeight: 900 }}>{u.wins}</div>
+                <div style={{ fontSize: 10, color: "var(--text-secondary)" }}>Победы</div>
+              </div>
+              <div className="liquid-glass" style={{ padding: "8px 6px", borderRadius: 12, textAlign: "center" }}>
+                <div className="tabular" style={{ fontSize: 15, fontWeight: 900 }}>{extras?.followersCount ?? 0}</div>
+                <div style={{ fontSize: 10, color: "var(--text-secondary)" }}>Подписч.</div>
+              </div>
+              <div className="liquid-glass" style={{ padding: "8px 6px", borderRadius: 12, textAlign: "center" }}>
+                <div className="tabular" style={{ fontSize: 15, fontWeight: 900 }}>{extras?.winStreak ?? 0}</div>
+                <div style={{ fontSize: 10, color: "var(--text-secondary)" }}>Серия</div>
+              </div>
             </div>
           </div>
-        </motion.section>
-
-        {/* Achievements */}
-        <section className="liquid-glass" style={{ borderRadius: 24, padding: 16 }}>
-          <div className="section-head" style={{ marginBottom: 10 }}>
-            <h2 style={{ margin: 0, fontSize: 16, fontWeight: 800 }}>Достижения</h2>
-            <span className="pill tabular" style={{ height: 22, fontSize: 10.5 }}>{data.achievements.length}</span>
-          </div>
-          {data.achievements.length === 0 ? (
-            <div style={{ fontSize: 13, color: "var(--text-secondary)" }}>Пока нет открытых достижений.</div>
-          ) : (
-            <div style={{ display: "grid", gridTemplateColumns: data.achievements.length === 1 ? "1fr" : "1fr 1fr", gap: 8 }}>
-              {data.achievements.map((a) => (
-                <div
-                  key={a.id}
-                  style={{
-                    borderRadius: 16,
-                    padding: 12,
-                    background: "linear-gradient(145deg, rgba(146,61,255,0.14), rgba(106,223,255,0.08))",
-                    border: "1px solid rgba(255,255,255,0.14)",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 10,
-                  }}
-                >
-                  <IconTrophy size={18} style={{ color: "var(--gold)", flexShrink: 0 }} />
-                  <div style={{ minWidth: 0 }}>
-                    <div className="truncate" style={{ fontSize: 13, fontWeight: 800 }}>{a.title}</div>
-                    <div style={{ fontSize: 11, color: "var(--text-secondary)" }}>{a.description}</div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
         </section>
 
-        {/* Revealed Battles History */}
-        <section className="liquid-glass" style={{ borderRadius: 24, padding: 16 }}>
-          <h2 style={{ margin: "0 0 10px", fontSize: 16, fontWeight: 800 }}>Открытые баттлы</h2>
-          {data.recentMatches.length === 0 ? (
-            <div style={{ fontSize: 13, color: "var(--text-secondary)" }}>
-              Здесь появляются только уже раскрытые дуэли участника.
+        {/* Public Demos */}
+        {extras && extras.publicDemos.length > 0 && (
+          <section className="col" style={{ gap: 8 }}>
+            <h2 className="section-title">Публичные демо</h2>
+            {extras.publicDemos.map((d) => (
+              <button
+                key={d.id}
+                type="button"
+                onClick={() => togglePlay(d.id, d.previewUrl)}
+                className="cosmic-card-chamfer"
+                style={{ padding: "12px 14px", display: "flex", alignItems: "center", gap: 12, textAlign: "left" }}
+              >
+                <div style={{ width: 38, height: 38, borderRadius: 99, background: "rgba(106,223,255,0.2)", display: "grid", placeItems: "center", flexShrink: 0 }}>
+                  {playingId === d.id ? <IconPause size={15} /> : <IconPlay size={15} />}
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div className="truncate" style={{ fontSize: 14, fontWeight: 800 }}>{d.title}</div>
+                  <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>{d.genre} · {d.winsCount} поб. / {d.battlesCount} дуэлей</div>
+                </div>
+              </button>
+            ))}
+          </section>
+        )}
+
+        {/* Revealed History */}
+        <section className="col" style={{ gap: 8 }}>
+          <h2 className="section-title">История баттлов</h2>
+          {data.history.length === 0 ? (
+            <div className="liquid-glass" style={{ padding: 16, borderRadius: 18, fontSize: 13, color: "var(--text-secondary)", textAlign: "center" }}>
+              Завершённых баттлов пока нет.
             </div>
           ) : (
-            data.recentMatches.map((m, idx) => (
-              <div key={m.matchId}>
-                {idx > 0 && <div className="editorial-divider" />}
-                <Link to={`/match/${m.matchId}`} className="editorial-row" style={{ padding: "10px 4px" }}>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 11, color: "var(--text-muted)", fontWeight: 700 }}>
-                      {m.eventTitle} · {m.roundLabel}
-                    </div>
-                    <div className="truncate" style={{ fontSize: 13.5, fontWeight: 800, marginTop: 2 }}>
-                      {m.artistA} <span style={{ color: "var(--text-muted)" }}>vs</span> {m.artistB}
-                    </div>
-                  </div>
-                  <div style={{ textAlign: "right", flexShrink: 0 }}>
-                    {m.scoreA !== null && m.scoreB !== null && (
-                      <div className="tabular" style={{ fontSize: 13.5, fontWeight: 800 }}>
-                        {m.scoreA} : {m.scoreB}
-                      </div>
-                    )}
-                    <span
-                      className={`pill ${m.winnerSide === "TIE" ? "pill--chrome" : m.won ? "pill--ok" : "pill--a"}`}
-                      style={{ height: 20, fontSize: 9.5, marginTop: 2 }}
-                    >
-                      {m.winnerSide === "TIE" ? "Ничья" : m.won ? "Победа" : "Участие"}
-                    </span>
-                  </div>
-                </Link>
-              </div>
+            data.history.map((h) => (
+              <Link key={h.matchId} to={`/match/${h.matchId}`} className="liquid-glass" style={{ padding: "12px 14px", borderRadius: 16, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                <div style={{ minWidth: 0 }}>
+                  <div className="truncate" style={{ fontSize: 13.5, fontWeight: 800 }}>vs {h.opponentName}</div>
+                  <div style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>{h.eventTitle} · {h.roundLabel}</div>
+                </div>
+                <span className={`pill ${h.won ? "pill--gold" : ""}`}>
+                  {h.won && <IconTrophy size={11} />}
+                  {h.won ? "Победа" : "Матч"}
+                </span>
+              </Link>
             ))
           )}
         </section>
-
-        <div style={{ fontSize: 11.5, color: "var(--text-muted)", textAlign: "center" }}>
-          На арене с {formatBishkek(p.createdAt)}
-        </div>
       </div>
+
+      <MatchmakingModal
+        open={challengeOpen}
+        onClose={() => setChallengeOpen(false)}
+        initialMode="friend_battle"
+        targetUserId={u.id}
+        targetUserName={u.displayName}
+      />
     </AppShell>
   );
 }

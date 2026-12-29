@@ -28,6 +28,8 @@ interface TelegramWebApp {
     notificationOccurred?: (type: "success" | "warning" | "error") => void;
     selectionChanged?: () => void;
   };
+  openTelegramLink?: (url: string) => void;
+  openLink?: (url: string) => void;
   onEvent?: (eventType: string, cb: () => void) => void;
   offEvent?: (eventType: string, cb: () => void) => void;
 }
@@ -43,12 +45,19 @@ export function initTelegramMiniApp(): { rawInitData: string; startParam: string
   const applyMetrics = () => {
     const h = tg?.viewportStableHeight || tg?.viewportHeight || window.innerHeight;
     root.style.setProperty("--tg-vh", `${Math.round(h)}px`);
-    const topInset =
-      (tg?.safeAreaInset?.top ?? 0) + (tg?.contentSafeAreaInset?.top ?? 0);
-    const botInset =
-      (tg?.safeAreaInset?.bottom ?? 0) + (tg?.contentSafeAreaInset?.bottom ?? 0);
-    if (topInset > 0) root.style.setProperty("--safe-top", `${Math.round(topInset)}px`);
-    if (botInset > 0) root.style.setProperty("--safe-bottom", `${Math.round(botInset)}px`);
+    const safeTop = Math.round(tg?.safeAreaInset?.top ?? 0);
+    const contentSafeTop = Math.round(tg?.contentSafeAreaInset?.top ?? 0);
+    const safeBot = Math.round(tg?.safeAreaInset?.bottom ?? 0);
+    const contentSafeBot = Math.round(tg?.contentSafeAreaInset?.bottom ?? 0);
+    const totalTop = safeTop + contentSafeTop;
+    const totalBot = safeBot + contentSafeBot;
+
+    root.style.setProperty("--tg-safe-top", `${safeTop}px`);
+    root.style.setProperty("--tg-content-safe-top", `${contentSafeTop}px`);
+    root.style.setProperty("--tg-safe-bottom", `${safeBot}px`);
+    root.style.setProperty("--tg-content-safe-bottom", `${contentSafeBot}px`);
+    root.style.setProperty("--safe-top", totalTop > 0 ? `${totalTop}px` : "env(safe-area-inset-top, 0px)");
+    root.style.setProperty("--safe-bottom", totalBot > 0 ? `${totalBot}px` : "env(safe-area-inset-bottom, 0px)");
   };
 
   applyMetrics();
@@ -64,9 +73,9 @@ export function initTelegramMiniApp(): { rawInitData: string; startParam: string
     try {
       tg.ready?.();
       tg.expand?.();
-      tg.setHeaderColor?.("#040308");
-      tg.setBackgroundColor?.("#040308");
-      tg.setBottomBarColor?.("#040308");
+      tg.setHeaderColor?.("#04030A");
+      tg.setBackgroundColor?.("#04030A");
+      tg.setBottomBarColor?.("#04030A");
       tg.onEvent?.("viewportChanged", applyMetrics);
       tg.onEvent?.("safeAreaChanged", applyMetrics);
       tg.onEvent?.("contentSafeAreaChanged", applyMetrics);
@@ -75,13 +84,29 @@ export function initTelegramMiniApp(): { rawInitData: string; startParam: string
     }
   }
 
+  const sp = new URLSearchParams(window.location.search);
   return {
     rawInitData: tg?.initData || "",
     startParam:
       tg?.initDataUnsafe?.start_param ||
-      new URLSearchParams(window.location.search).get("tgWebAppStartParam") ||
+      sp.get("tgWebAppStartParam") ||
+      sp.get("startapp") ||
       null,
   };
+}
+
+export function shareTelegramUrl(url: string, text?: string): void {
+  const shareLink = `https://t.me/share/url?url=${encodeURIComponent(url)}${text ? `&text=${encodeURIComponent(text)}` : ""}`;
+  const tg = getTg();
+  try {
+    if (tg?.openTelegramLink) {
+      tg.openTelegramLink(shareLink);
+      return;
+    }
+  } catch {
+    // fallback below
+  }
+  window.open(shareLink, "_blank", "noopener,noreferrer");
 }
 
 export function triggerHaptic(kind: "light" | "medium" | "success" | "error" | "selection" = "light"): void {

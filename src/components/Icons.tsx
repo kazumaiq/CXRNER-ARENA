@@ -243,3 +243,72 @@ export const IconExternal = (p: IconProps) => (
   </Base>
 );
 
+export const IconBell = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9Z" />
+    <path d="M13.7 20a2 2 0 0 1-3.4 0" />
+  </Base>
+);
+
+export const IconShare = (p: IconProps) => (
+  <Base {...p}>
+    <circle cx="18" cy="5" r="2.5" />
+    <circle cx="6" cy="12" r="2.5" />
+    <circle cx="18" cy="19" r="2.5" />
+    <path d="m8.2 10.8 7.6-4.6M8.2 13.2l7.6 4.6" />
+  </Base>
+);
+
+export const IconSwords = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M14.5 17.5 3 6V3h3l11.5 11.5" />
+    <path d="m13 19 6-6M16 16l4 4M19 21l2-2" />
+    <path d="m14.5 6.5 3-3H21v3l-3 3" />
+    <path d="m5 14 4 4M7 17l-3 3M3 19l2 2" />
+  </Base>
+);
+
+export const IconFlame = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M12 3s4 3.5 4 7.5a4 4 0 0 1-8 0c0-1.2.4-2.5 1.2-3.5C7 8.5 6 10.8 6 13.2a6 6 0 0 0 12 0c0-4.8-3.8-8.7-6-10.2Z" />
+  </Base>
+);
+
+export const IconBolt = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M13 2 4 14h7l-1 8 10-12h-7l0-8Z" />
+  </Base>
+);
+
+export const IconDiamond = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M6 4h12l4 5-10 11L2 9l4-5Z" />
+    <path d="M2 9h20M12 20 8 9l4-5 4 5-4 11Z" />
+  </Base>
+);
+
+export const IconHeadphones = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M4 14v-2a8 8 0 0 1 16 0v2" />
+    <rect x="3" y="13" width="4" height="7" rx="1.5" />
+    <rect x="17" y="13" width="4" height="7" rx="1.5" />
+  </Base>
+);
+
+export const IconDownload = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M12 3v12M7 10l5 5 5-5" />
+    <path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />
+  </Base>
+);
+
+export const IconCopy = (p: IconProps) => (
+  <Base {...p}>
+    <rect x="9" y="9" width="11" height="11" rx="2" />
+    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+  </Base>
+);
+
+export const IconZap = IconBolt;
+
+

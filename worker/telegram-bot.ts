@@ -1,5 +1,5 @@
 import { timingSafeEqualStr } from "./crypto";
-import { formatBishkekShort, formatRemainingMMSS, nowUtcIso } from "./time";
+import { formatRemainingMMSS, nowUtcIso } from "./time";
 
 interface TelegramUpdate {
   update_id: number;
@@ -74,51 +74,65 @@ export async function handleTelegramWebhook(request: Request, env: Env): Promise
   const chatId = update.message?.chat.id;
 
   if (chatId && text.startsWith("/start")) {
-    const activeEvent = await env.DB.prepare(
-      `SELECT title, status, starts_at, submissions_deadline_at, active_match_id
-       FROM events ORDER BY CASE status WHEN 'live' THEN 0 WHEN 'submissions_open' THEN 1 WHEN 'upcoming' THEN 2 ELSE 3 END, updated_at DESC LIMIT 1`
-    ).first<{
-      title: string;
-      status: string;
-      starts_at: string | null;
-      submissions_deadline_at: string | null;
-      active_match_id: string | null;
-    }>();
+    const startArg = text.split(/\s+/)[1] || "";
+    const { parseStartParam } = await import("../shared/types");
+    const target = parseStartParam(startArg);
 
-    const eventLine = activeEvent
-      ? activeEvent.status === "live"
-        ? `В эфире: ${activeEvent.title}`
-        : activeEvent.submissions_deadline_at
-          ? `${activeEvent.title} · до ${formatBishkekShort(activeEvent.submissions_deadline_at)} (Бишкек)`
-          : `${activeEvent.title} · ${formatBishkekShort(activeEvent.starts_at)}`
-      : "Слепые музыкальные баттлы лейбла CXRNER MUSIC (Бишкек).";
+    let headline = "Музыкальная арена 24/7 — загружай трек, находи соперника, побеждай и расти в рейтинге.";
+    let openUrl = baseUrl;
+    let ctaLabel = "Открыть арену";
 
-    const arenaUrl = activeEvent?.active_match_id
-      ? `${baseUrl}/match/${activeEvent.active_match_id}`
-      : baseUrl;
+    if (target.targetKind === "match" && target.targetId) {
+      headline = "Тебя пригласили в музыкальную дуэль CXRNER ARENA. Слушай оба трека и голосуй!";
+      openUrl = `${baseUrl}/match/${encodeURIComponent(target.targetId)}${target.refCode ? `?ref=${encodeURIComponent(target.refCode)}` : ""}`;
+      ctaLabel = "Перейти к баттлу";
+    } else if (target.targetKind === "challenge" && target.targetId) {
+      headline = "Тебе бросили вызов на Friend Battle! Выбери трек и прими дуэль.";
+      openUrl = `${baseUrl}/challenge-invite/${encodeURIComponent(target.targetId)}${target.refCode ? `?ref=${encodeURIComponent(target.refCode)}` : ""}`;
+      ctaLabel = "Принять вызов";
+    } else if (target.targetKind === "user" && target.targetId) {
+      headline = "Открой профиль артиста на CXRNER ARENA, послушай демки и брось вызов.";
+      openUrl = `${baseUrl}/u/${encodeURIComponent(target.targetId)}`;
+      ctaLabel = "Открыть профиль";
+    } else if (target.targetKind === "event" && target.targetId) {
+      headline = "Открой турнирную сетку CXRNER ARENA и следи за раундами.";
+      openUrl = `${baseUrl}/bracket/${encodeURIComponent(target.targetId)}`;
+      ctaLabel = "Открыть сетку";
+    } else {
+      const liveMatches = await env.DB.prepare(
+        `SELECT COUNT(*) AS cnt FROM matches WHERE status = 'voting' AND is_sandbox = 0`
+      ).first<{ cnt: number }>();
+      if ((liveMatches?.cnt ?? 0) > 0) {
+        headline = `Сейчас открыто активных голосований: ${liveMatches!.cnt}. Заходи и влияй на рейтинг!`;
+      }
+      if (target.refCode) {
+        openUrl = `${baseUrl}/?ref=${encodeURIComponent(target.refCode)}`;
+      }
+    }
 
     await callTelegramApi(env, "sendMessage", {
       chat_id: chatId,
-      text: `CXRNER ARENA\n${eventLine}`,
+      text: `CXRNER ARENA\n${headline}`,
       reply_markup: {
         inline_keyboard: [
-          [{ text: "Открыть арену", web_app: { url: arenaUrl } }],
+          [{ text: ctaLabel, web_app: { url: openUrl } }],
           [
-            { text: "Подать демо", web_app: { url: `${baseUrl}/submit` } },
-            { text: "Мои заявки", web_app: { url: `${baseUrl}/my-submissions` } },
+            { text: "Баттлы", web_app: { url: `${baseUrl}/battles` } },
+            { text: "Сообщество", web_app: { url: `${baseUrl}/community` } },
           ],
+          [{ text: "Профиль и треки", web_app: { url: `${baseUrl}/profile` } }],
         ],
       },
     });
   } else if (chatId && text.startsWith("/help")) {
     await callTelegramApi(env, "sendMessage", {
       chat_id: chatId,
-      text: "CXRNER ARENA — слепые дуэли треков CXRNER MUSIC.\n\n• /start — главное меню и текущий эфир\n• /settings — уведомления о заявках и матчах\n• Все время указывается по Бишкеку (Asia/Bishkek).",
+      text: "CXRNER ARENA — круглосуточная музыкальная игра CXRNER MUSIC.\n\n• /start — главное меню и активные дуэли\n• /settings — уведомления и качество графики\n• /id — узнать свой Telegram ID\n• Все время указывается по Бишкеку (Asia/Bishkek).",
     });
   } else if (chatId && text.startsWith("/settings")) {
     await callTelegramApi(env, "sendMessage", {
       chat_id: chatId,
-      text: "Управлять уведомлениями (заявки, старт пары, итоги) можно в разделе «Профиль» внутри Mini App.",
+      text: "Управлять уведомлениями (очередь, дедлайн, вызовы, итоги, соц. события) можно в разделе «Профиль → Настройки».",
       reply_markup: {
         inline_keyboard: [[{ text: "Открыть настройки", web_app: { url: `${baseUrl}/profile` } }]],
       },
