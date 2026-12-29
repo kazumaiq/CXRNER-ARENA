@@ -259,7 +259,7 @@ export async function runDevSeed(env: Env): Promise<{ ok: true; seeded: string }
       eventChallengeId,
       addMinutesIso(-60 * 24),
       addMinutesIso(60 * 72),
-      "Один трек до 60 сек. Приём до конца недели по Asia/Bishkek.",
+      "Один трек до 60 сек.",
       now,
       now
     )

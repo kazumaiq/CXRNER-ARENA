@@ -3,7 +3,7 @@ import { newId, randomToken } from "./crypto";
 import { dispatchGameNotification, recordActivity } from "./notifications";
 import { generatePoster } from "./posters";
 import { getActiveSeason, getGameSettings, grantAchievement, recordQuestProgress } from "./progression";
-import { addSecondsIso, formatBishkekShort, nowUtcIso } from "./time";
+import { addSecondsIso, formatVotingDuration, nowUtcIso } from "./time";
 
 export interface QueueRow {
   id: string;
@@ -196,11 +196,11 @@ export async function launchMatchFromTracks(
       matchId,
       eventId,
       title: isBlind ? `Запущен слепой баттл` : `${trkA.artist_name} vs ${trkB.artist_name}`,
-      subtitle: `${modeLabel} · ${durationHours} ч голосования`,
+      subtitle: `${modeLabel} · ${formatVotingDuration(durationHours)} голосования`,
       meta: { gameMode: opts.gameMode, isBlind },
     });
 
-    const deadline = "Голосование до " + formatBishkekShort(votingClosesAt) + " по Бишкеку";
+    const duration = "Время на голосование — " + formatVotingDuration(durationHours);
     const lineup = isBlind ? "Имена и обложки откроются после финала."
       : `A   ${trkA.artist_name} — «${trkA.title}»\nB   ${trkB.artist_name} — «${trkB.title}»`;
     for (const track of [trkA, trkB]) {
@@ -208,7 +208,7 @@ export async function launchMatchFromTracks(
         userId: track.user_id,
         kind: "opponent_found",
         title: isBlind ? "Слепая дуэль началась" : "Соперник найден",
-        body: lineup + "\n\n" + deadline,
+        body: lineup + "\n\n" + duration,
         actionUrl: `/match/${matchId}`,
         actionLabel: "Открыть дуэль  →",
         posterId,
@@ -349,7 +349,7 @@ export async function createFriendChallenge(
       userId: opts.targetUserId,
       kind: "challenge_received",
       title: `Вызов на баттл от ${trk.artist_name}!`,
-      body: `Трек «${trk.title}» ждёт ответа. Прими вызов на ${durationHours} ч голосования.`,
+      body: `Трек «${trk.title}» ждёт ответа. Прими вызов на ${formatVotingDuration(durationHours)} голосования.`,
       actionUrl: `/challenge-invite/${code}`,
       actionLabel: "Принять вызов",
       dedupKey: `chal:${id}:${opts.targetUserId}`,

@@ -8,7 +8,7 @@ import { ThroneSkeleton } from "../components/Skeletons";
 import { apiFetch } from "../lib/api";
 import { useApp } from "../lib/appContext";
 import { MOTION_EASE } from "../lib/motion";
-import { formatBishkek } from "../lib/time";
+import { formatLocalDate } from "../lib/time";
 
 interface KingData {
   eventId: string;
@@ -315,7 +315,7 @@ export function KingPage() {
                         </div>
                       </div>
                       <span className="tabular" style={{ fontSize: 11.5, color: "var(--text-muted)", flexShrink: 0 }}>
-                        {formatBishkek(h.created_at)}
+                        {formatLocalDate(h.created_at)}
                       </span>
                     </div>
                   </div>

@@ -6,7 +6,7 @@ import { IconCheck, IconUpload } from "../components/Icons";
 import { apiFetch, uploadWithProgress } from "../lib/api";
 import { useApp } from "../lib/appContext";
 import { createCleanWavPreview } from "../lib/audioCleaner";
-import { formatBishkek } from "../lib/time";
+import { formatLocalDate } from "../lib/time";
 
 export function SubmitPage({ mode = "form" }: { mode?: "form" | "mine" }) {
   const { user, events } = useApp();
@@ -202,7 +202,7 @@ export function SubmitPage({ mode = "form" }: { mode?: "form" | "mine" }) {
                     <div style={{ fontSize: 12.5, color: "var(--warn)" }}>Комментарий: {s.moderationReason}</div>
                   )}
                   <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-                    Обновлено: {formatBishkek(s.updatedAt)} · Превью 1: {s.track1Status}
+                    Обновлено: {formatLocalDate(s.updatedAt)} · Превью 1: {s.track1Status}
                   </div>
                   <button
                     type="button"

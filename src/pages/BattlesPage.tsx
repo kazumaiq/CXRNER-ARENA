@@ -8,7 +8,7 @@ import { MatchmakingModal } from "../components/MatchmakingModal";
 import { apiFetch } from "../lib/api";
 import { useApp } from "../lib/appContext";
 import { triggerHaptic } from "../lib/telegram";
-import { formatBishkek, formatCountdown } from "../lib/time";
+import { formatLocalDate, formatCountdown } from "../lib/time";
 
 interface ActiveBattleItem {
   matchId: string;
@@ -348,7 +348,7 @@ export function BattlesPage() {
               <div key={ev.id} className="cosmic-card-chamfer" style={{ padding: 16 }}>
                 <div className="row-between" style={{ marginBottom: 8 }}>
                   <span className="pill pill--gold">SPECIAL EVENT</span>
-                  {ev.startsAt && <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>{formatBishkek(ev.startsAt)}</span>}
+                  {ev.startsAt && <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>{formatLocalDate(ev.startsAt)}</span>}
                 </div>
                 <div style={{ fontSize: 20, fontWeight: 900 }}>{ev.title}</div>
                 <div style={{ fontSize: 13, color: "var(--text-secondary)", marginTop: 4 }}>{ev.subtitle}</div>

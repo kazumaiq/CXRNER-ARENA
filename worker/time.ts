@@ -18,15 +18,9 @@ export function formatRemainingMMSS(targetIso: string | null, nowMs = Date.now()
   return `${mm}:${ss}`;
 }
 
-export function formatBishkekShort(utcIso: string | null): string {
-  if (!utcIso) return "Время уточняется";
-  const date = new Date(utcIso);
-  if (Number.isNaN(date.getTime())) return utcIso;
-  return new Intl.DateTimeFormat("ru-RU", {
-    timeZone: "Asia/Bishkek",
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
+export function formatVotingDuration(hours: number): string {
+  const total = Math.round(hours * 60);
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  return [h && h + " ч", m && m + " мин"].filter(Boolean).join(" ") || "менее минуты";
 }

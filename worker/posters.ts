@@ -4,7 +4,7 @@ import { detectImageFormat, handleCoverMediaRequest } from "./media";
 import { encodeQrMatrix } from "../shared/qr";
 import { GAME_MODE_LABELS, GAME_MODE_SHORT_RU, type GameMode, type PosterDTO, type PosterKind, type PosterTemplate } from "../shared/types";
 import { newId } from "./crypto";
-import { formatBishkekShort, nowUtcIso } from "./time";
+import { nowUtcIso } from "./time";
 
 export interface PosterFormatSpec {
   format: string;
@@ -80,7 +80,7 @@ async function artwork(env: Env, key: string, brand = false) {
 function buildPosterSvg(p: {
   kind: PosterKind; template: PosterTemplate; title: string; subtitle: string; badge: string;
   leftName: string; leftTrack: string; rightName?: string; rightTrack?: string;
-  scoreText: string | null; deadlineText: string | null; shareUrl: string;
+  scoreText: string | null; voting: boolean; shareUrl: string;
   leftArt: string; rightArt: string; sky: string; mark: string;
 }) {
   const {width:w, height:h} = POSTER_SPECS[p.kind];
@@ -120,14 +120,11 @@ function buildPosterSvg(p: {
     ${text(name,x,label,solo ? 78 : 56,labelWidth)}
     ${text(track,x,label+(story?57:45),story?39:33,labelWidth,"#ddd9ed")}`;
   };
-  const meta = p.scoreText ? "ИТОГ   /   " + p.scoreText : p.deadlineText || p.subtitle;
-  const action = p.kind === "rank_up" ? "ПРОФИЛЬ АРТИСТА" : p.kind === "king" ? "ОТКРЫТЬ АРЕНУ" : p.kind === "bracket" ? "СЕТКА ТУРНИРА" : p.deadlineText ? "СЛУШАЙ И ГОЛОСУЙ" : "ОТКРЫТЬ БАТТЛ";
+  const meta = p.scoreText ? "ИТОГ   /   " + p.scoreText : p.voting ? "ГОЛОСОВАНИЕ ОТКРЫТО" : p.subtitle;
+  const action = p.kind === "rank_up" ? "ПРОФИЛЬ АРТИСТА" : p.kind === "king" ? "ОТКРЫТЬ АРЕНУ" : p.kind === "bracket" ? "СЕТКА ТУРНИРА" : p.voting ? "СЛУШАЙ И ГОЛОСУЙ" : "ОТКРЫТЬ БАТТЛ";
   const left = solo ? mid : wide ? 425 : 288;
   const tagY = story ? 205 : 82;
-  const time = wide && p.deadlineText
-    ? text("ГОЛОСОВАНИЕ ДО",mid,613,26,417,pal.rim,"Unbounded") +
-      text(p.deadlineText.replace("Голосование до ", ""),mid,670,39,445)
-    : text(meta,mid,wide?665:qrY-36,wide?36:story?40:32,wide?440:w-85,pal.rim);
+  const caption = text(meta,mid,wide?650:qrY-36,wide?36:story?40:32,wide?440:w-85,pal.rim);
   return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
     <defs>
       <linearGradient id="vinyl" x2="1" y2="1"><stop stop-color="#080511"/><stop offset=".32" stop-color="#372c49"/><stop offset=".5" stop-color="#04040e"/><stop offset="1" stop-color="#18142c"/></linearGradient>
@@ -147,7 +144,7 @@ function buildPosterSvg(p: {
     ${deck("A",left,p.leftName,p.leftTrack,p.leftArt)}
     ${solo ? "" : deck("B",w-left,p.rightName!,p.rightTrack || "",p.rightArt)}
     ${solo ? "" : `<g transform="translate(${mid} ${top+cover*.62}) skewX(-13)">${text("VS",0,6,wide?115:73,wide?270:175,"#150e26","Unbounded")}${text("VS",0,0,wide?115:73,wide?270:175,"white","Unbounded")}</g>`}
-    ${time}
+    ${caption}
     ${renderQrSvg(p.shareUrl,mid-code/2,qrY,code)}
     ${text(action,mid,qrY+code+(story?64:40),story?36:25,wide?524:w-135,"#fff","Unbounded")}
   </svg>`;
@@ -175,7 +172,7 @@ export async function generatePosterForEntity(
   const stage = opts.matchId ? await env.DB.prepare(
     "SELECT status,voting_round,voting_closes_at,winner_side FROM matches WHERE id=?"
   ).bind(opts.matchId).first() : null;
-  const revision = JSON.stringify([4, stage, opts.refCode ?? ""]);
+  const revision = JSON.stringify([5, stage, opts.refCode ?? ""]);
   // A revealed blind duel must never reuse its anonymous voting poster.
   if (!opts.force) {
     const cached = await env.DB.prepare(
@@ -215,7 +212,7 @@ export async function generatePosterForEntity(
   let rightName: string | undefined = "СТОРОНА B";
   let rightTrack: string | undefined = "Трек B";
   let scoreText: string | null = null;
-  let deadlineText: string | null = null;
+  let voting = false;
   let shareUrl = `https://t.me/${botHandle}`;
   let winnerHighlight: "A" | "B" | "TIE" | null = null;
   let coverA = "", coverB = "";
@@ -263,9 +260,7 @@ export async function generatePosterForEntity(
         rightTrack = "Слепое прослушивание";
       }
 
-      if (m.voting_closes_at && String(m.status) === "voting") {
-        deadlineText = `Голосование до ${formatBishkekShort(String(m.voting_closes_at))} (Бишкек)`;
-      }
+      voting = m.status === "voting";
 
       if (String(m.status) === "revealed") {
         winnerHighlight = (m.winner_side as "A" | "B" | "TIE" | null) ?? null;
@@ -362,7 +357,7 @@ export async function generatePosterForEntity(
     rightName,
     rightTrack,
     scoreText,
-    deadlineText,
+    voting,
     shareUrl,
     leftArt, rightArt, sky, mark,
   });

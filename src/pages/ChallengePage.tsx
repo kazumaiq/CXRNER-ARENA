@@ -5,7 +5,7 @@ import { AppShell } from "../components/AppShell";
 import { IconSpark, IconUpload } from "../components/Icons";
 import { useApp } from "../lib/appContext";
 import { MOTION_EASE } from "../lib/motion";
-import { formatBishkek } from "../lib/time";
+import { formatLocalDate } from "../lib/time";
 
 export function ChallengePage() {
   const { events, setAmbientMode } = useApp();
@@ -85,7 +85,7 @@ export function ChallengePage() {
           <div className="row-between" style={{ fontSize: 13.5 }}>
             <span style={{ color: "var(--text-secondary)" }}>Срок подачи</span>
             <span style={{ fontWeight: 800 }}>
-              {ch?.submissionsDeadlineAt ? `${formatBishkek(ch.submissionsDeadlineAt)} (Бишкек)` : "Уточняется"}
+              {formatLocalDate(ch?.submissionsDeadlineAt)}
             </span>
           </div>
           <div className="editorial-divider" style={{ margin: 0 }} />

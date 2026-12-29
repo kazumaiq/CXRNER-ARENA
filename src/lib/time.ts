@@ -1,9 +1,10 @@
-export function formatBishkek(utcIso: string | null | undefined): string {
+/** Public dates follow the device. Only the host console passes a fixed time zone. */
+export function formatLocalDate(utcIso: string | null | undefined, timeZone?: string): string {
   if (!utcIso) return "Уточняется";
   const d = new Date(utcIso);
   if (Number.isNaN(d.getTime())) return utcIso;
   return new Intl.DateTimeFormat("ru-RU", {
-    timeZone: "Asia/Bishkek",
+    timeZone,
     day: "numeric",
     month: "short",
     hour: "2-digit",
@@ -11,15 +12,8 @@ export function formatBishkek(utcIso: string | null | undefined): string {
   }).format(d);
 }
 
-export function formatBishkekTime(utcIso: string | null | undefined): string {
-  if (!utcIso) return "--:--";
-  const d = new Date(utcIso);
-  if (Number.isNaN(d.getTime())) return "--:--";
-  return new Intl.DateTimeFormat("ru-RU", {
-    timeZone: "Asia/Bishkek",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(d);
+export function formatBishkek(utcIso: string | null | undefined): string {
+  return formatLocalDate(utcIso, "Asia/Bishkek");
 }
 
 export function formatMMSS(sec: number): string {

@@ -852,7 +852,10 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
         id: String(r.id),
         kind: String(r.kind),
         title: String(r.title),
-        body: String(r.body),
+        // Strip only the old generated deadline from existing duel notices.
+        body: r.kind === "opponent_found"
+          ? String(r.body).replace(/\n\nГолосование до [^\n]+ по Бишкеку$/, "")
+          : String(r.body),
         actionUrl: r.action_url ? String(r.action_url) : null,
         posterId: r.poster_id ? String(r.poster_id) : null,
         isRead: Number(r.is_read) === 1,

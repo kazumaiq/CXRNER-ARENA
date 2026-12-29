@@ -281,7 +281,9 @@ app.get("/api/events", async (c) => {
       totalMatches: Number(r.total_matches || 0),
       revealedMatches: Number(r.revealed_matches || 0),
       presenceCount: 0,
-      rules: r.rules,
+      // Earlier seed data included an internal timezone in the challenge instructions.
+      rules: r.rules === "Один трек до 60 сек. Приём до конца недели по Asia/Bishkek."
+        ? "Один трек до 60 сек." : r.rules,
       prize: r.prize,
       theme: r.theme,
       sampleUrl: r.sample_url ? String(r.sample_url) : null,

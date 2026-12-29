@@ -7,7 +7,7 @@ import { apiFetch } from "../lib/api";
 import { useApp } from "../lib/appContext";
 import { MOTION_EASE } from "../lib/motion";
 import { triggerHaptic } from "../lib/telegram";
-import { formatBishkek } from "../lib/time";
+import { formatLocalDate } from "../lib/time";
 
 interface DropResponse {
   balance: number;
@@ -177,7 +177,7 @@ export function DropPage() {
                 {i > 0 && <div className="editorial-divider" />}
                 <div className="editorial-row" style={{ padding: "8px 4px", justifyContent: "space-between" }}>
                   <span style={{ fontSize: 13.5, fontWeight: 600 }}>{rd.reward_title}</span>
-                  <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>{formatBishkek(rd.created_at)}</span>
+                  <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>{formatLocalDate(rd.created_at)}</span>
                 </div>
               </div>
             ))}
