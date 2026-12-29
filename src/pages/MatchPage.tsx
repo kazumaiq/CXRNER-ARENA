@@ -32,7 +32,7 @@ import { apiFetch } from "../lib/api";
 import { useApp } from "../lib/appContext";
 import { useAudioEngine } from "../lib/audioEngine";
 import { triggerHaptic } from "../lib/telegram";
-import { formatCountdown, formatMMSS } from "../lib/time";
+import { formatCountdownSmart, formatMMSS } from "../lib/time";
 import { useLiveRoom } from "../lib/useLiveRoom";
 
 const REACTIONS: Array<{ id: ReactionType; Icon: typeof IconFlame; label: string; color: string }> = [
@@ -140,7 +140,7 @@ export function MatchPage() {
         body: JSON.stringify({ side, voterKind: "audience", rehearsal: snapshot.isRehearsal }),
       });
       applyLocalSnapshot(next);
-      setVoteFeedback("Голос принят");
+
       triggerHaptic("success");
     } catch (err) {
       setVoteFeedback(err instanceof Error ? err.message : "Не удалось проголосовать");
@@ -196,6 +196,7 @@ export function MatchPage() {
   const revealA = isBlindHidden ? null : snapshot.revealA;
   const revealB = isBlindHidden ? null : snapshot.revealB;
 
+  const names = { A: revealA?.artistName || "Трек A", B: revealB?.artistName || "Трек B" };
   const listenA = Math.max(audio.listenA, snapshot.userListen.aSec);
   const listenB = Math.max(audio.listenB, snapshot.userListen.bSec);
   const reqA = snapshot.userListen.requiredA;
@@ -229,7 +230,7 @@ export function MatchPage() {
           </div>
           <div className="row" style={{ gap: 8 }}>
             {snapshot.votingClosesAt && snapshot.status === "voting" && (
-              <span className="pill pill--live tabular">{formatCountdown(snapshot.votingClosesAt, serverOffsetMs)}</span>
+              <span className="pill pill--live tabular">{formatCountdownSmart(snapshot.votingClosesAt, serverOffsetMs)}</span>
             )}
             <button
               type="button"
@@ -271,9 +272,9 @@ export function MatchPage() {
               })}
             </div>
           )}
-          <AudioVisualizer playing={audio.playing} side={activeSide} height={32} />
+          <AudioVisualizer playing={audio.playing} side={activeSide} height={72} />
           {/* A/B Switcher & Transport */}
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 10 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(2,minmax(0,1fr))", gap: 8, marginTop: 5 }}>
             {(["A", "B"] as const).map((side) => {
               const active = activeSide === side;
               const listened = side === "A" ? listenA : listenB;
@@ -288,28 +289,15 @@ export function MatchPage() {
                     setSelectedChoice(side);
                     audio.switchSide(side);
                   }}
-                  style={{
-                    minHeight: 52,
-                    borderRadius: 16,
-                    padding: "8px 10px",
-                    border: active
-                      ? side === "A" ? "1.5px solid var(--accent-a)" : "1.5px solid var(--accent-b)"
-                      : "1px solid rgba(255,255,255,0.12)",
-                    background: active
-                      ? side === "A" ? "var(--accent-a-soft)" : "var(--accent-b-soft)"
-                      : "rgba(255,255,255,0.04)",
-                    textAlign: "left",
-                  }}
+                  className="listen-meter"
+                  aria-pressed={active}
+                  aria-label={names[side] + " · прослушано " + Math.min(listened, req) + " из " + req + " с"}
+                  data-side={side}
                 >
-                  <div className="row-between">
-                    <span style={{ fontSize: 15, fontWeight: 900, color: side === "A" ? "var(--accent-a-bright)" : "var(--accent-b)" }}>
-                      Сторона {side}
-                    </span>
-                    {done && <IconCheck size={14} style={{ color: "var(--ok)" }} />}
-                  </div>
-                  <div className="tabular" style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 2 }}>
-                    {Math.min(listened, req).toFixed(0)} / {req} с
-                  </div>
+                  <b>{side}</b>
+                  <span><i style={{width: (done ? 100 : 100 * listened / req) + "%"}}/></span>
+                  <small className="tabular">{Math.min(listened, req).toFixed(0)} / {req} с</small>
+                  {done && <IconCheck size={14} style={{color:"var(--ok)"}} />}
                 </button>
               );
             })}
@@ -320,8 +308,8 @@ export function MatchPage() {
             <section className="arena-voting">
               {snapshot.userVote ? (
                 <div style={{ textAlign: "center" }}>
-                  <div className="pill pill--ok" style={{ marginBottom: 8 }}>
-                    <IconCheck size={14} /> Голос принят за сторону {snapshot.userVote.side}
+                  <div className="pill pill--ok vote-receipt">
+                    <IconCheck size={14} /> Твой голос за {names[snapshot.userVote.side]}
                   </div>
                   <div style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>
                     Поделись постером, чтобы поддержать свой выбор!
@@ -329,35 +317,22 @@ export function MatchPage() {
                 </div>
               ) : (
                 <>
-                  <div className="row" style={{ gap: 10 }}>
-                    <button
-                      type="button"
-                      disabled={!canVote || votingBusy}
-                      onClick={() => handleVote("A")}
-                      className="btn-violet"
-                      style={{ flex: 1, minHeight: 50, opacity: selectedChoice === "A" ? 1 : 0.88 }}
-                    >
-                      Выбираю A
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!canVote || votingBusy}
-                      onClick={() => handleVote("B")}
-                      className="btn-cyan"
-                      style={{ flex: 1, minHeight: 50, opacity: selectedChoice === "B" ? 1 : 0.88 }}
-                    >
-                      Выбираю B
-                    </button>
+                  <div className="vote-grid">
+                    {(["A", "B"] as const).map(side =>
+                      <button key={side} type="button" data-side={side} data-selected={selectedChoice === side}
+                        disabled={!canVote || votingBusy} onClick={() => handleVote(side)}>
+                        <span>Голос за</span>{" "}<b>{names[side]}</b>
+                      </button>)}
                   </div>
                   {!canVote && (
                     <div style={{ fontSize: 12, color: "var(--text-secondary)", textAlign: "center", marginTop: 10 }}>
-                      {missingA > 0 ? `Ещё ${missingA} с стороны A` : `Ещё ${missingB} с стороны B`}
+                      {missingA > 0 ? `Послушай ещё ${missingA} с · ${names.A}` : `Послушай ещё ${missingB} с · ${names.B}`}
                     </div>
                   )}
                 </>
               )}
               {voteFeedback && (
-                <div style={{ fontSize: 12, textAlign: "center", marginTop: 8, color: voteFeedback === "Голос принят" ? "var(--ok)" : "var(--danger)" }}>
+                <div style={{ fontSize: 12, textAlign: "center", marginTop: 8, color: "var(--danger)" }}>
                   {voteFeedback}
                 </div>
               )}
@@ -442,15 +417,15 @@ export function MatchPage() {
         {/* Animated Results / Tug-of-war bar */}
         {(snapshot.liveAudiencePct || snapshot.scores) && (
           <section className="liquid-glass" style={{ padding: 14, borderRadius: 20 }}>
-            <div className="row-between" style={{ marginBottom: 8 }}>
+            <div className="row-between vote-results" style={{ marginBottom: 8 }}>
               <span style={{ fontSize: 14, fontWeight: 900, color: "var(--accent-a-bright)" }} className="tabular">
-                A · <AnimatedNumber value={pctA} />%
+                <b>{names.A}</b><AnimatedNumber value={pctA} />%
               </span>
               <span style={{ fontSize: 11.5, color: "var(--text-secondary)" }} className="tabular">
                 Голосов: {totalVotes}
               </span>
               <span style={{ fontSize: 14, fontWeight: 900, color: "var(--accent-b)" }} className="tabular">
-                <AnimatedNumber value={pctB} />% · B
+                <b>{names.B}</b><AnimatedNumber value={pctB} />%
               </span>
             </div>
             <div style={{ display: "flex", height: 10, borderRadius: 99, overflow: "hidden", background: "rgba(255,255,255,0.08)" }}>
@@ -505,7 +480,8 @@ export function MatchPage() {
         open={posterOpen}
         onClose={() => setPosterOpen(false)}
         matchId={snapshot.matchId}
-        initialKind={isRevealed ? "winner" : "vs_square"}
+        side={snapshot.userVote?.side ?? activeSide}
+        initialKind={isRevealed ? snapshot.winnerSide === "TIE" ? "results" : "winner" : "vs_square"}
       />
     </AppShell>
   );

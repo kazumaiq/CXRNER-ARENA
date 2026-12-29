@@ -71,7 +71,7 @@ export function DuelStage({ match, headline, onSelect }: {
     let frame = 0;
     function pulse() {
       if (light) {
-        const power = getFrequencyData(bins) ? ((bins[0] ?? 0) + (bins[1] ?? 0)) / 510 : 0;
+        const power = getFrequencyData(bins) ? Math.max(...bins.subarray(0, 7)) / 255 : 0;
         light.style.opacity = String(power ** 2);
       }
       frame = requestAnimationFrame(pulse);
@@ -131,7 +131,7 @@ export function DuelStage({ match, headline, onSelect }: {
                   {playing ? <IconPause size={23} /> : <IconPlay size={26} />}
                 </span>
               </span>
-              <strong title={name}>{name}</strong>
+              <strong data-long={name.length > 12} title={name}>{name}</strong>
               <small>{artist?.trackTitle || "Трек " + side}</small>
             </button>
           );

@@ -25,7 +25,7 @@ export function clipDuration(bytes: Uint8Array) {
   const length = bytes.length - 44;
   if (v.getUint32(4, true) !== bytes.length - 8 || v.getUint32(12) !== 0x666d7420 ||
       v.getUint32(16, true) !== 16 || v.getUint16(20, true) !== 1 || v.getUint16(22, true) !== 1 ||
-      rate < 8000 || rate > 22050 || v.getUint32(28, true) !== rate * 2 ||
+      rate < 8000 || rate > 48000 || v.getUint32(28, true) !== rate * 2 ||
       v.getUint16(32, true) !== 2 || v.getUint16(34, true) !== 16 ||
       v.getUint32(36) !== 0x64617461 || v.getUint32(40, true) !== length || length % 2) return 0;
   const seconds = length / (rate * 2);
@@ -68,7 +68,7 @@ export async function saveTrack(request: Request, env: Env, userId: string) {
   const artwork = form.get("cover");
   if (!preview && !current?.preview_key) return fail("Добавь аудиофайл");
   if (preview && current?.preview_key) return fail("Для другого аудио создай новую демку");
-  if (preview && (!(preview instanceof File) || preview.size > 700000 || !data.peaks)) return fail("Ошибка аудиофрагмента");
+  if (preview && (!(preview instanceof File) || preview.size > 44 + 48000 * 15 * 2 || !data.peaks)) return fail("Ошибка аудиофрагмента");
   if (artwork && (!(artwork instanceof File) || artwork.size > 5 * 1024 * 1024)) return fail("Обложка должна быть до 5 МБ", 413);
   const audio = preview instanceof File ? new Uint8Array(await preview.arrayBuffer()) : null;
   const duration = audio ? clipDuration(audio) : Number(current?.duration_sec);

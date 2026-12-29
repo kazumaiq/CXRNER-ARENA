@@ -3,7 +3,7 @@ import { newId, randomToken } from "./crypto";
 import { dispatchGameNotification, recordActivity } from "./notifications";
 import { generatePoster } from "./posters";
 import { getActiveSeason, getGameSettings, grantAchievement, recordQuestProgress } from "./progression";
-import { addSecondsIso, nowUtcIso } from "./time";
+import { addSecondsIso, formatBishkekShort, nowUtcIso } from "./time";
 
 export interface QueueRow {
   id: string;
@@ -177,13 +177,12 @@ export async function launchMatchFromTracks(
     console.error(JSON.stringify({ event: "do_schedule_alarm_error", matchId, error: err instanceof Error ? err.message : String(err) }));
   }
 
-  // Generate VS square + story posters (if blind, poster automatically hides identities!)
+  // The bot uses the square artwork. Other formats are created on demand.
   let posterId: string | null = null;
   if (!isSandbox) {
     try {
       const sq = await generatePoster(env, { kind: "vs_square", matchId, baseUrl: opts.baseUrl });
       posterId = sq.id;
-      await generatePoster(env, { kind: "vs_story", matchId, baseUrl: opts.baseUrl });
     } catch (err) {
       console.error(JSON.stringify({ event: "poster_launch_error", matchId, error: err instanceof Error ? err.message : String(err) }));
     }
@@ -201,30 +200,21 @@ export async function launchMatchFromTracks(
       meta: { gameMode: opts.gameMode, isBlind },
     });
 
-    await dispatchGameNotification(env, {
-      userId: trkA.user_id,
-      kind: "opponent_found",
-      title: "Соперник найден! Баттл начался",
-      body: isBlind
-        ? `Твой трек «${trkA.title}» вышел в слепую дуэль (${durationHours} ч).`
-        : `Твой трек «${trkA.title}» против ${trkB.artist_name}. Голосование открыто на ${durationHours} ч!`,
-      actionUrl: `/match/${matchId}`,
-      actionLabel: "Перейти в баттл",
-      posterId,
-      dedupKey: `start:${matchId}:${trkA.user_id}`,
-    });
-    await dispatchGameNotification(env, {
-      userId: trkB.user_id,
-      kind: "opponent_found",
-      title: "Соперник найден! Баттл начался",
-      body: isBlind
-        ? `Твой трек «${trkB.title}» вышел в слепую дуэль (${durationHours} ч).`
-        : `Твой трек «${trkB.title}» против ${trkA.artist_name}. Голосование открыто на ${durationHours} ч!`,
-      actionUrl: `/match/${matchId}`,
-      actionLabel: "Перейти в баттл",
-      posterId,
-      dedupKey: `start:${matchId}:${trkB.user_id}`,
-    });
+    const deadline = "Голосование до " + formatBishkekShort(votingClosesAt) + " по Бишкеку";
+    const lineup = isBlind ? "Имена и обложки откроются после финала."
+      : `A   ${trkA.artist_name} — «${trkA.title}»\nB   ${trkB.artist_name} — «${trkB.title}»`;
+    for (const track of [trkA, trkB]) {
+      await dispatchGameNotification(env, {
+        userId: track.user_id,
+        kind: "opponent_found",
+        title: isBlind ? "Слепая дуэль началась" : "Соперник найден",
+        body: lineup + "\n\n" + deadline,
+        actionUrl: `/match/${matchId}`,
+        actionLabel: "Открыть дуэль  →",
+        posterId,
+        dedupKey: `start:${matchId}:${track.user_id}`,
+      });
+    }
 
     await recordQuestProgress(env, trkA.user_id, "join_queue", 1);
     await recordQuestProgress(env, trkB.user_id, "join_queue", 1);

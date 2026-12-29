@@ -36,7 +36,7 @@ export async function decodeTrack(file: File): Promise<AudioBuffer> {
 export function encodeClip(decoded: AudioBuffer, startSec: number, endSec: number): CleanedPreview {
   const safeStart = Math.max(0, Math.min(decoded.duration - 2, startSec));
   const safeEnd = Math.max(safeStart + 2, Math.min(decoded.duration, endSec, safeStart + 60));
-  const targetRate = Math.min(22050, decoded.sampleRate);
+  const targetRate = Math.min(48000, decoded.sampleRate);
   const sliceLen = Math.floor((safeEnd - safeStart) * targetRate);
   const srcStart = Math.floor(safeStart * decoded.sampleRate);
   const srcStep = decoded.sampleRate / targetRate;

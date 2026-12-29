@@ -200,3 +200,42 @@ progress::-moz-progress-bar { background:var(--arena-acid); }
   @keyframes theme-choose { from { transform:translateY(3px) scale(.77) rotate(-12deg); } }
   @keyframes studio-in { from { opacity:.3; transform:translateY(5px); } }
 }
+
+/* Battle transport and voting */
+.duel-deck strong[data-long=true] {
+  white-space:normal; font:700 clamp(14px,4.35cqw,21px)/1.15 var(--poster);
+  letter-spacing:0; overflow-wrap:anywhere; padding:1px 4px;
+}
+.duel-deck { align-self:start; }
+.spectrum { mask-image:linear-gradient(transparent,#000 14% 86%,transparent); }
+.vote-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.vote-grid button {
+  border:1px solid #ffffff5e; min-height:59px; padding:8px; border-radius:15px;
+  background:linear-gradient(120deg,var(--orb),color-mix(in srgb,var(--glow),white 24%));
+  color:#090711; overflow-wrap:anywhere; transition:box-shadow .25s;
+}
+.vote-grid [data-side=B] { background:linear-gradient(120deg,color-mix(in srgb,var(--ice),white 35%),var(--ice)); }
+.vote-grid button[data-selected=true]:enabled { box-shadow:0 0 18px var(--accent-a-glow); }
+.vote-grid button:disabled { opacity:.74; }
+.vote-grid span { display:block; text-transform:uppercase; font:800 10px Manrope,sans-serif; letter-spacing:.11em; }
+.vote-grid b { font:700 16px/1.18 var(--poster); }
+.arena-voting .vote-receipt { max-width:100%; height:auto; white-space:normal; overflow-wrap:anywhere; padding:9px; margin-bottom:8px; }
+.vote-results span:not(:nth-child(2)) { flex:1; min-width:0; overflow-wrap:anywhere; }
+.vote-results span:last-child { text-align:right; }
+.vote-results b { display:block; font:700 16px/1.25 var(--poster); }
+.listen-meter {
+  --meter:var(--orb); display:flex; min-width:0; min-height:42px; align-items:center;
+  gap:8px; border:1px solid #ffffff22; background:#ffffff07; border-radius:12px; padding:0 10px;
+}
+.listen-meter[data-side=B] { --meter:var(--ice); }
+.listen-meter[aria-pressed=true] { border-color:var(--meter); background:color-mix(in srgb,var(--meter) 9%,transparent); }
+.listen-meter b { color:var(--meter); font:700 16px var(--poster); }
+.listen-meter span { flex:1; background:#ffffff26; height:4px; border-radius:4px; overflow:hidden; }
+.listen-meter i { display:block; height:100%; background:var(--meter); transition:width .3s; }
+.listen-meter small { font:700 11px Manrope,sans-serif; }
+.duel-pulse { background:radial-gradient(ellipse at 27% 52%,var(--orb) 5%, transparent 61%); }
+[data-active=B] .duel-pulse { filter:none; background:radial-gradient(ellipse at 27% 52%,var(--ice) 5%, transparent 61%); }
+.arena-match .duel-decks { margin-bottom:0; }
+.arena-match .duel-art[data-active] .duel-deck[aria-pressed=false] { opacity:.81; }
+.app-header .pill--live { padding-inline:8px; }
+@media(max-width:419px) { .app-header .screen-title { font-size:20px; } }

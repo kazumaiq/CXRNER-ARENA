@@ -1708,21 +1708,23 @@ app.get("/api/users/:userId", async (c) => {
       `SELECT
          m.id AS match_id,
          m.event_id,
-         e.title AS event_title,
+         COALESCE(e.title, 'Дуэль') AS event_title,
          m.round_label,
          m.pair_number,
          m.winner_side,
          m.score_json,
          m.published_at,
-         sa.user_id AS user_id_a,
-         sa.artist_name AS artist_a,
-         sb.user_id AS user_id_b,
-         sb.artist_name AS artist_b
+         COALESCE(m.user_a_id, sa.user_id) AS user_id_a,
+         COALESCE(ta.artist_name, sa.artist_name) AS artist_a,
+         COALESCE(m.user_b_id, sb.user_id) AS user_id_b,
+         COALESCE(tb.artist_name, sb.artist_name) AS artist_b
        FROM matches m
-       JOIN events e ON e.id = m.event_id
+       LEFT JOIN events e ON e.id = m.event_id
        LEFT JOIN submissions sa ON sa.id = m.sub_a_id
        LEFT JOIN submissions sb ON sb.id = m.sub_b_id
-       WHERE m.status = 'revealed' AND (sa.user_id = ? OR sb.user_id = ?)
+       LEFT JOIN artist_tracks ta ON ta.id = m.track_a_id
+       LEFT JOIN artist_tracks tb ON tb.id = m.track_b_id
+       WHERE m.status = 'revealed' AND (COALESCE(m.user_a_id, sa.user_id) = ? OR COALESCE(m.user_b_id, sb.user_id) = ?)
        ORDER BY COALESCE(m.published_at, m.updated_at) DESC
        LIMIT 10`
     )

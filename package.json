@@ -17,9 +17,13 @@
     "generate:assets": "node scripts/generate-seed-assets.mjs"
   },
   "dependencies": {
+    "@expo-google-fonts/oswald": "^0.4.2",
+    "@expo-google-fonts/unbounded": "^0.4.1",
     "@fontsource/manrope": "^5.2.6",
     "@fontsource/oswald": "^6.0.1",
     "@fontsource/unbounded": "^6.0.1",
+    "@jsquash/webp": "^1.5.0",
+    "@resvg/resvg-wasm": "^2.6.2",
     "hono": "^4.10.0",
     "motion": "^12.23.0",
     "react": "^19.1.0",

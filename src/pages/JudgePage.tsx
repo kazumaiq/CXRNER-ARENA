@@ -95,8 +95,8 @@ export function JudgePage() {
             Текущая пара: {snapshot ? `${snapshot.roundLabel} · Пара ${snapshot.pairNumber}` : "—"}
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-            <button type="button" className="btn-milky" onClick={() => void castJudgeVote("A")}>Голос за A</button>
-            <button type="button" className="btn-milky" onClick={() => void castJudgeVote("B")}>Голос за B</button>
+            <button type="button" className="btn-milky" onClick={() => void castJudgeVote("A")} style={{overflowWrap:"anywhere",whiteSpace:"normal"}}>Голос за {snapshot?.revealA?.artistName || "трек A"}</button>
+            <button type="button" className="btn-milky" onClick={() => void castJudgeVote("B")} style={{overflowWrap:"anywhere",whiteSpace:"normal"}}>Голос за {snapshot?.revealB?.artistName || "трек B"}</button>
           </div>
         </div>
 

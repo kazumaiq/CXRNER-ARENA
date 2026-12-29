@@ -1,3 +1,4 @@
+import { gameCaption } from "./messages";
 import { nowUtcIso } from "./time";
 import { newId } from "./crypto";
 
@@ -25,6 +26,7 @@ interface NotifyOpts {
   posterId?: string | null;
   dedupKey?: string;
   skipTelegram?: boolean;
+  requestedPoster?: boolean;
 }
 
 const NOTIFY_PREF_COLUMN: Record<GameNotificationKind, string> = {
@@ -106,12 +108,12 @@ export async function dispatchGameNotification(env: Env, opts: NotifyOpts): Prom
     .bind(opts.userId)
     .first<{ telegram_id: string; is_sandbox: number; last_notified_at: string | null; pref_enabled: number | null }>();
 
-  if (!userRow || userRow.is_sandbox === 1 || userRow.pref_enabled === 0) {
+  if (!userRow || userRow.is_sandbox === 1 || (!opts.requestedPoster && userRow.pref_enabled === 0)) {
     return { ok: true, id: notifId, skipped: true };
   }
 
   // Gentle anti-spam guard for non-critical alerts (allow critical match results/victories anytime)
-  const critical = opts.kind === "opponent_found" || opts.kind === "victory" || opts.kind === "battle_finished" || opts.kind === "rank_up" || opts.kind === "challenge_received";
+  const critical = opts.requestedPoster || opts.kind === "opponent_found" || opts.kind === "victory" || opts.kind === "battle_finished" || opts.kind === "rank_up" || opts.kind === "challenge_received";
   if (!critical && userRow.last_notified_at) {
     const deltaMs = Date.now() - Date.parse(userRow.last_notified_at);
     if (Number.isFinite(deltaMs) && deltaMs < 15_000) {
@@ -124,31 +126,34 @@ export async function dispatchGameNotification(env: Env, opts: NotifyOpts): Prom
   const replyMarkup = {
     inline_keyboard: [[{ text: opts.actionLabel || "Открыть в арене", web_app: { url: webUrl } }]],
   };
-  const caption = `${opts.title}\n\n${opts.body}`;
+  const caption = gameCaption(opts);
 
   let tgRes: { ok: boolean; skipped?: boolean; status?: number } = { ok: false };
   if (opts.posterId && baseUrl.startsWith("https://")) {
     tgRes = await telegramRequest(env, "sendPhoto", {
       chat_id: userRow.telegram_id,
       photo: `${baseUrl}/media/poster/${opts.posterId}.png`,
-      caption: caption.slice(0, 1020),
+      caption,
+      parse_mode: "HTML",
       reply_markup: replyMarkup,
     });
   }
-  if (!tgRes.ok) {
+  if (!tgRes.ok && !opts.requestedPoster) {
     tgRes = await telegramRequest(env, "sendMessage", {
       chat_id: userRow.telegram_id,
       text: caption,
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
       reply_markup: replyMarkup,
     });
   }
 
-  if (tgRes.ok) {
+  if (tgRes.ok && !tgRes.skipped) {
     await env.DB.prepare("UPDATE notifications SET tg_sent = 1 WHERE id = ?").bind(notifId).run();
     await env.DB.prepare("UPDATE users SET last_notified_at = ? WHERE id = ?").bind(now, opts.userId).run();
   }
 
-  return { ok: true, id: notifId };
+  return { ok: tgRes.ok, id: notifId, skipped: tgRes.skipped };
 }
 
 export async function recordActivity(

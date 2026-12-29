@@ -463,6 +463,13 @@ export async function handlePosterMediaRequest(
     return Response.json({ error: "invalid_poster" }, { status: 400 });
   }
   const key = `posters/${posterFile}`;
+  if (posterFile.endsWith(".png") && !(await env.MEDIA.head(key))) {
+    const source = await env.MEDIA.get(key.slice(0, -4) + ".svg");
+    if (!source) return Response.json({ error: "poster_not_found" }, { status: 404 });
+    const { posterPng } = await import("./render");
+    const png = await posterPng(await source.text());
+    await env.MEDIA.put(key, png, { httpMetadata: { contentType: "image/png" } });
+  }
   const ct = posterFile.endsWith(".png") ? "image/png" : "image/svg+xml; charset=utf-8";
   return serveR2WithRange(request, env.MEDIA, key, ct, "public, max-age=600");
 }

@@ -1,3 +1,4 @@
+import { FFT_SIZE, splitSpectrum } from "./spectrum";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { apiFetch } from "./api";
 
@@ -29,7 +30,7 @@ interface AudioEngineValue {
   seek: (sec: number) => void;
   restart: () => void;
   syncServerListen: (aSec: number, bSec: number) => void;
-  getFrequencyData: (target: Uint8Array<ArrayBuffer>) => boolean;
+  getFrequencyData: (target: Uint8Array<ArrayBuffer>, wave?: Uint8Array<ArrayBuffer>) => boolean;
 }
 
 const AudioEngineContext = createContext<AudioEngineValue | null>(null);
@@ -71,8 +72,8 @@ export function AudioEngineProvider({ children }: { children: ReactNode }) {
         if (!AudioCtx) return;
         const ctx = new AudioCtx();
         const analyser = ctx.createAnalyser();
-        analyser.fftSize = 128;
-        analyser.smoothingTimeConstant = 0.78;
+        analyser.fftSize = FFT_SIZE;
+        analyser.smoothingTimeConstant = 0.32;
         analyser.connect(ctx.destination);
         audioCtxRef.current = ctx;
         analyserRef.current = analyser;
@@ -92,18 +93,19 @@ export function AudioEngineProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const getFrequencyData = useCallback((target: Uint8Array<ArrayBuffer>): boolean => {
+  const [spectrum] = useState(() => new Float32Array(FFT_SIZE / 2));
+  const getFrequencyData = useCallback((target: Uint8Array<ArrayBuffer>, wave?: Uint8Array<ArrayBuffer>): boolean => {
     const analyser = analyserRef.current;
     if (!analyser || !playingRef.current) return false;
     try {
-      analyser.getByteFrequencyData(target);
-      let sum = 0;
-      for (let i = 0; i < target.length; i++) sum += target[i] ?? 0;
-      return sum > 8;
+      analyser.getFloatFrequencyData(spectrum);
+      splitSpectrum(spectrum, analyser.context.sampleRate, target);
+      if (wave) analyser.getByteTimeDomainData(wave);
+      return true;
     } catch {
       return false;
     }
-  }, []);
+  }, [spectrum]);
 
   useEffect(() => {
     const a = new Audio();
@@ -237,7 +239,7 @@ export function AudioEngineProvider({ children }: { children: ReactNode }) {
 
     const fromDur = Number.isFinite(fromEl.duration) && fromEl.duration > 0 ? fromEl.duration : t.durationA || 12;
     const toDur = Number.isFinite(toEl.duration) && toEl.duration > 0 ? toEl.duration : (target === "A" ? t.durationA : t.durationB) || 12;
-    const relRatio = Math.min(0.95, Math.max(0, (fromEl.currentTime || 0) / fromDur));
+    const relRatio = fromEl.ended || fromEl.currentTime >= fromDur - 0.15 ? 0 : Math.min(0.95, Math.max(0, (fromEl.currentTime || 0) / fromDur));
     toEl.currentTime = relRatio * toDur;
     setCurrentTime(toEl.currentTime);
     setDuration(toDur);

@@ -135,7 +135,7 @@ export function AppShell({
           {anyLive && title && (
             <span className="pill pill--live" title="Активный эфир">
               <span className="live-dot" />
-              <span>В эфире{livePresence > 0 ? ` · ${livePresence}` : ""}</span>
+              <span>{livePresence > 0 ? livePresence : "LIVE"}</span>
             </span>
           )}
           {user && !title && (

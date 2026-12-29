@@ -1,3 +1,4 @@
+import { escapeTelegram } from "./messages";
 import { timingSafeEqualStr } from "./crypto";
 import { formatRemainingMMSS, nowUtcIso } from "./time";
 
@@ -78,7 +79,7 @@ export async function handleTelegramWebhook(request: Request, env: Env): Promise
     const { parseStartParam } = await import("../shared/types");
     const target = parseStartParam(startArg);
 
-    let headline = "Музыкальная арена 24/7 — загружай трек, находи соперника, побеждай и расти в рейтинге.";
+    let headline = "Загрузи 15 секунд своего трека и вызови друга на дуэль. Или послушай чужие демки и выбери лучшую.";
     let openUrl = baseUrl;
     let ctaLabel = "Открыть арену";
 
@@ -103,7 +104,7 @@ export async function handleTelegramWebhook(request: Request, env: Env): Promise
         `SELECT COUNT(*) AS cnt FROM matches WHERE status = 'voting' AND is_sandbox = 0`
       ).first<{ cnt: number }>();
       if ((liveMatches?.cnt ?? 0) > 0) {
-        headline = `Сейчас открыто активных голосований: ${liveMatches!.cnt}. Заходи и влияй на рейтинг!`;
+        headline = `Сейчас на арене · ${liveMatches!.cnt}\nСлушай демки, голосуй или начни свой баттл.`;
       }
       if (target.refCode) {
         openUrl = `${baseUrl}/?ref=${encodeURIComponent(target.refCode)}`;
@@ -112,7 +113,8 @@ export async function handleTelegramWebhook(request: Request, env: Env): Promise
 
     await callTelegramApi(env, "sendMessage", {
       chat_id: chatId,
-      text: `CXRNER ARENA\n${headline}`,
+      text: `<b>CXRNER ARENA</b>   /   <i>1 VS 1</i>\n\n${escapeTelegram(headline)}`,
+      parse_mode: "HTML",
       reply_markup: {
         inline_keyboard: [
           [{ text: ctaLabel, web_app: { url: openUrl } }],
@@ -120,21 +122,23 @@ export async function handleTelegramWebhook(request: Request, env: Env): Promise
             { text: "Баттлы", web_app: { url: `${baseUrl}/battles` } },
             { text: "Сообщество", web_app: { url: `${baseUrl}/community` } },
           ],
-          [{ text: "Профиль и треки", web_app: { url: `${baseUrl}/profile` } }],
+          [{ text: "Мои демки и профиль", web_app: { url: `${baseUrl}/profile` } }],
         ],
       },
     });
   } else if (chatId && text.startsWith("/help")) {
     await callTelegramApi(env, "sendMessage", {
       chat_id: chatId,
-      text: "CXRNER ARENA — круглосуточная музыкальная игра CXRNER MUSIC.\n\n• /start — главное меню и активные дуэли\n• /settings — уведомления и качество графики\n• /id — узнать свой Telegram ID\n• Все время указывается по Бишкеку (Asia/Bishkek).",
+      parse_mode: "HTML",
+      text: "<b>Как играть в CXRNER ARENA</b>\n\n<b>Слушаю</b>  ·  Выбери баттл, послушай оба трека и нажми на ник фаворита под плеером.\n\n<b>Участвую</b>  ·  Добавь демку и обложку в профиле. Найди соперника или отправь вызов другу.\n\n/start — арена\n/settings — оформление и уведомления\n/id — твой Telegram ID",
     });
   } else if (chatId && text.startsWith("/settings")) {
     await callTelegramApi(env, "sendMessage", {
       chat_id: chatId,
-      text: "Управлять уведомлениями (очередь, дедлайн, вызовы, итоги, соц. события) можно в разделе «Профиль → Настройки».",
+      parse_mode: "HTML",
+      text: "<b>Твоя арена</b>\n\nВыбери цвет, настрой анимации и реши, какие события присылать в чат.",
       reply_markup: {
-        inline_keyboard: [[{ text: "Открыть настройки", web_app: { url: `${baseUrl}/profile` } }]],
+        inline_keyboard: [[{ text: "Открыть настройки", web_app: { url: `${baseUrl}/profile?tab=settings` } }]],
       },
     });
   } else if (chatId && text.startsWith("/id")) {
@@ -175,7 +179,8 @@ export async function notifyMatchStart(
   for (const row of rows.results) {
     await callTelegramApi(env, "sendMessage", {
       chat_id: row.telegram_id,
-      text: `Твоя пара уже в эфире. До конца голосования ${remaining}.`,
+      parse_mode: "HTML",
+      text: `⚔️ <b>Твоя пара в эфире</b>\n\nДо конца голосования <b>${remaining}</b>`,
       reply_markup: {
         inline_keyboard: [[{ text: "Открыть пару", web_app: { url: `${baseUrl}/match/${matchId}` } }]],
       },
@@ -207,7 +212,8 @@ export async function notifyMatchResult(
   for (const row of rows.results) {
     await callTelegramApi(env, "sendMessage", {
       chat_id: row.telegram_id,
-      text: resultText,
+      parse_mode: "HTML",
+      text: `🏁 <b>Итоги баттла</b>\n\n${escapeTelegram(resultText)}`,
       reply_markup: {
         inline_keyboard: [[{ text: "Смотреть итог", web_app: { url: `${baseUrl}/match/${matchId}` } }]],
       },
@@ -230,7 +236,8 @@ export async function notifySubmissionStatus(
   const baseUrl = (env.PUBLIC_BASE_URL || "http://localhost:5173").replace(/\/$/, "");
   await callTelegramApi(env, "sendMessage", {
     chat_id: u.telegram_id,
-    text: message,
+    parse_mode: "HTML",
+    text: `<b>CXRNER ARENA</b>   /   Заявка\n\n${escapeTelegram(message)}`,
     reply_markup: {
       inline_keyboard: [[{ text: "Мои заявки", web_app: { url: `${baseUrl}/my-submissions` } }]],
     },

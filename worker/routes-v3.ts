@@ -735,27 +735,8 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
     });
   });
 
-  app.post("/api/posters/:posterId/upload-png", async (c) => {
-    const user = c.get("user");
-    if (!user) return c.json({ error: "unauthorized" }, 401);
-    const posterId = c.req.param("posterId");
-    const pst = await c.env.DB.prepare("SELECT id, r2_png_key FROM posters WHERE id = ?").bind(posterId).first<{ id: string; r2_png_key: string | null }>();
-    if (!pst) return c.json({ error: "poster_not_found" }, 404);
-    const ct = c.req.header("Content-Type") || "";
-    const bytes = ct.includes("image/png")
-      ? new Uint8Array(await c.req.arrayBuffer())
-      : await (async () => {
-          const form = await c.req.formData().catch(() => null);
-          const f = form?.get("file");
-          return f instanceof File ? new Uint8Array(await f.arrayBuffer()) : null;
-        })();
-    if (!bytes || bytes.length > 6 * 1024 * 1024) return c.json({ error: "invalid_png" }, 400);
-    if (detectImageFormat(bytes) !== "png") return c.json({ error: "not_a_png" }, 400);
-    const key = pst.r2_png_key || `posters/${posterId}.png`;
-    await c.env.MEDIA.put(key, bytes, { httpMetadata: { contentType: "image/png" } });
-    await c.env.DB.prepare("UPDATE posters SET r2_png_key = ?, updated_at = ? WHERE id = ?").bind(key, nowUtcIso(), posterId).run();
-    return c.json({ ok: true, pngUrl: `/media/poster/${posterId}.png` });
-  });
+  // Only the server rasterizes shared posters. Retired clients must not overwrite them.
+  app.post("/api/posters/:posterId/upload-png", c => c.json({ error:"server_rendered" }, 410));
 
   app.post("/api/posters/:posterId/send-telegram", async (c) => {
     const user = c.get("user");
@@ -766,15 +747,19 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
       .first<{ id: string; kind: string; share_url: string; match_id: string | null }>();
     if (!pst) return c.json({ error: "poster_not_found" }, 404);
 
-    await dispatchGameNotification(c.env, {
+    const sent = await dispatchGameNotification(c.env, {
       userId: user.id,
       kind: "battle_started",
-      title: "Твой постер CXRNER ARENA готов",
-      body: `Перешли это сообщение друзьям или в сторис!\n${pst.share_url}`,
+      requestedPoster: true,
+      title: "Твой постер готов",
+      body: `Ссылка на баттл для друзей\n${pst.share_url}`,
       actionUrl: pst.match_id ? `/match/${pst.match_id}` : "/",
       actionLabel: "Открыть в арене",
       posterId: pst.id,
     });
+    if (!sent.ok || sent.skipped) return c.json({
+      error: "poster_delivery_failed", message: "Telegram не принял постер. Скачай PNG или попробуй ещё раз."
+    }, 502);
     return c.json({ ok: true });
   });
 

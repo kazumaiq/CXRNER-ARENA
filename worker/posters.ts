@@ -1,5 +1,8 @@
+import { Buffer } from "node:buffer";
+import { detectImageFormat, handleCoverMediaRequest } from "./media";
+
 import { encodeQrMatrix } from "../shared/qr";
-import { GAME_MODE_LABELS, type GameMode, type PosterDTO, type PosterKind, type PosterTemplate } from "../shared/types";
+import { GAME_MODE_LABELS, GAME_MODE_SHORT_RU, type GameMode, type PosterDTO, type PosterKind, type PosterTemplate } from "../shared/types";
 import { newId } from "./crypto";
 import { formatBishkekShort, nowUtcIso } from "./time";
 
@@ -7,20 +10,18 @@ export interface PosterFormatSpec {
   format: string;
   width: number;
   height: number;
-  pngWidth: number;
-  pngHeight: number;
 }
 
 export const POSTER_SPECS: Record<PosterKind, PosterFormatSpec> = {
-  vs_square: { format: "1:1", width: 1080, height: 1080, pngWidth: 360, pngHeight: 360 },
-  vs_story: { format: "9:16", width: 1080, height: 1920, pngWidth: 270, pngHeight: 480 },
-  vs_banner: { format: "16:9", width: 1920, height: 1080, pngWidth: 480, pngHeight: 270 },
-  vote_me: { format: "9:16", width: 1080, height: 1920, pngWidth: 270, pngHeight: 480 },
-  winner: { format: "4:5", width: 1080, height: 1350, pngWidth: 320, pngHeight: 400 },
-  results: { format: "1:1", width: 1080, height: 1080, pngWidth: 360, pngHeight: 360 },
-  rank_up: { format: "4:5", width: 1080, height: 1350, pngWidth: 320, pngHeight: 400 },
-  king: { format: "4:5", width: 1080, height: 1350, pngWidth: 320, pngHeight: 400 },
-  bracket: { format: "16:9", width: 1920, height: 1080, pngWidth: 480, pngHeight: 270 },
+  vs_square: { format: "1:1", width: 1080, height: 1080 },
+  vs_story: { format: "9:16", width: 1080, height: 1920 },
+  vs_banner: { format: "16:9", width: 1920, height: 1080 },
+  vote_me: { format: "9:16", width: 1080, height: 1920 },
+  winner: { format: "4:5", width: 1080, height: 1350 },
+  results: { format: "1:1", width: 1080, height: 1080 },
+  rank_up: { format: "4:5", width: 1080, height: 1350 },
+  king: { format: "4:5", width: 1080, height: 1350 },
+  bracket: { format: "16:9", width: 1920, height: 1080 },
 };
 
 const TEMPLATE_PALETTES: Record<PosterTemplate, { bg0: string; bg1: string; bg2: string; a: string; b: string; gold: string; rim: string }> = {
@@ -38,18 +39,9 @@ function escXml(s: string): string {
     .replace(/'/g, "&#39;");
 }
 
-function hashHue(seed: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < seed.length; i++) {
-    h ^= seed.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return Math.abs(h) % 360;
-}
-
 function renderQrSvg(url: string, x: number, y: number, size: number): string {
   const mat = encodeQrMatrix(url);
-  const quiet = 2;
+  const quiet = 4;
   const cells = mat.length + quiet * 2;
   const step = size / cells;
   let rects = `<rect x="${x}" y="${y}" width="${size}" height="${size}" rx="18" fill="#F8F7FC"/>`;
@@ -63,268 +55,102 @@ function renderQrSvg(url: string, x: number, y: number, size: number): string {
   return rects;
 }
 
-function hexToRgb(hex: string): [number, number, number] {
-  const clean = hex.replace("#", "");
-  const n = Number.parseInt(clean.length === 3 ? clean.split("").map((c) => c + c).join("") : clean, 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-
-// CRC32 table for valid PNG chunks
-const CRC_TABLE = new Uint32Array(256);
-for (let i = 0; i < 256; i++) {
-  let c = i;
-  for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
-  CRC_TABLE[i] = c >>> 0;
-}
-function crc32(bytes: Uint8Array): number {
-  let c = 0xffffffff;
-  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]!) & 0xff]! ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
-function pngChunk(type: string, data: Uint8Array): Uint8Array {
-  const out = new Uint8Array(12 + data.length);
-  const view = new DataView(out.buffer);
-  view.setUint32(0, data.length, false);
-  for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
-  out.set(data, 8);
-  const crc = crc32(out.subarray(4, 8 + data.length));
-  view.setUint32(8 + data.length, crc, false);
-  return out;
-}
-
-async function zlibDeflate(raw: Uint8Array): Promise<Uint8Array> {
-  const cs = new CompressionStream("deflate");
-  const writer = cs.writable.getWriter();
-  const ab = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer;
-  await writer.write(new Uint8Array(ab));
-  await writer.close();
-  const buf = await new Response(cs.readable).arrayBuffer();
-  return new Uint8Array(buf);
-}
-
-/**
- * Pure TypeScript PNG generator (valid RGBA PNG compressed via Web CompressionStream).
- * Renders cosmic nebula gradient, split A/B aura, chrome border, and crisp QR code
- * so Telegram Bot API sendPhoto works 24/7 even from headless Cron/DO Alarms.
- */
-async function renderCosmicPosterPng(
-  width: number,
-  height: number,
-  template: PosterTemplate,
-  shareUrl: string
-): Promise<Uint8Array> {
-  const pal = TEMPLATE_PALETTES[template] ?? TEMPLATE_PALETTES.nebula_chrome;
-  const [bgR, bgG, bgB] = hexToRgb(pal.bg0);
-  const [aR, aG, aB] = hexToRgb(pal.a);
-  const [bR, bG, bB] = hexToRgb(pal.b);
-  const [gR, gG, goldB] = hexToRgb(pal.gold);
-
-  const rowStride = width * 4 + 1;
-  const raw = new Uint8Array(rowStride * height);
-  const qr = encodeQrMatrix(shareUrl);
-  const qrCells = qr.length + 4;
-  const qrBoxSize = Math.floor(Math.min(width, height) * 0.28);
-  const qrX0 = Math.floor((width - qrBoxSize) / 2);
-  const qrY0 = Math.floor(height - qrBoxSize - Math.max(18, height * 0.08));
-
-  for (let y = 0; y < height; y++) {
-    const ny = y / height;
-    const rowOff = y * rowStride;
-    raw[rowOff] = 0; // filter None
-    for (let x = 0; x < width; x++) {
-      const nx = x / width;
-      // Nebula A glow (top-left) & Nebula B glow (bottom-right)
-      const dA = Math.hypot((nx - 0.24) * 1.15, ny - 0.36);
-      const dB = Math.hypot((nx - 0.78) * 1.15, ny - 0.56);
-      const dC = Math.hypot(nx - 0.5, ny - 0.42);
-      const gA = Math.max(0, 1 - dA * 1.65) ** 2.2;
-      const gB = Math.max(0, 1 - dB * 1.65) ** 2.2;
-      const vinylDist = Math.abs(dC - 0.26);
-      const vinylRing = vinylDist < 0.008 ? 0.55 : Math.max(0, 1 - Math.abs(dC - 0.26) * 26) * 0.22;
-
-      let r = bgR + aR * gA * 0.55 + bR * gB * 0.42 + gR * vinylRing * 0.5;
-      let g = bgG + aG * gA * 0.55 + bG * gB * 0.42 + gG * vinylRing * 0.5;
-      let b = bgB + aB * gA * 0.55 + bB * gB * 0.42 + goldB * vinylRing * 0.5;
-
-      // Subtle chrome split line
-      if (Math.abs(nx - 0.5) < 0.004 && ny > 0.14 && ny < 0.58) {
-        r = 232; g = 238; b = 255;
-      }
-
-      // Deterministic starfield dust
-      const starHash = ((x * 374761393 + y * 668265263) ^ (x * 1274126177)) >>> 0;
-      if ((starHash & 1023) === 0) {
-        r += 160; g += 165; b += 195;
-      }
-
-      // Chrome frame border
-      const pad = 10;
-      const onBorder =
-        (x >= pad && x <= width - pad && (y === pad || y === height - pad)) ||
-        (y >= pad && y <= height - pad && (x === pad || x === width - pad));
-      if (onBorder) {
-        r = r * 0.35 + 210 * 0.65;
-        g = g * 0.35 + 220 * 0.65;
-        b = b * 0.35 + 245 * 0.65;
-      }
-
-      // Embedded scannable QR card
-      if (x >= qrX0 && x < qrX0 + qrBoxSize && y >= qrY0 && y < qrY0 + qrBoxSize) {
-        const cx = Math.floor(((x - qrX0) / qrBoxSize) * qrCells) - 2;
-        const cy = Math.floor(((y - qrY0) / qrBoxSize) * qrCells) - 2;
-        const dark = cy >= 0 && cy < qr.length && cx >= 0 && cx < qr.length && qr[cy]![cx];
-        if (dark) { r = 8; g = 5; b = 16; }
-        else { r = 248; g = 247; b = 252; }
-      }
-
-      const px = rowOff + 1 + x * 4;
-      raw[px] = Math.min(255, Math.max(0, r | 0));
-      raw[px + 1] = Math.min(255, Math.max(0, g | 0));
-      raw[px + 2] = Math.min(255, Math.max(0, b | 0));
-      raw[px + 3] = 255;
-    }
+const STATIC_ART = new Map<string, string>();
+async function artwork(env: Env, key: string, brand = false) {
+  if (!key) return "";
+  if (brand && STATIC_ART.has(key)) return STATIC_ART.get(key)!;
+  try {
+    const url = "https://arena.local/art/" + key;
+    const image = brand ? await env.ASSETS.fetch(url)
+      : await handleCoverMediaRequest(new Request(url), env, null, key);
+    if (!image.ok) return "";
+    const bytes = await image.arrayBuffer();
+    const type = detectImageFormat(new Uint8Array(bytes));
+    if (!type || type === "svg") return "";
+    const png = type === "webp";
+    const data = png ? await (await import("./render")).webpPng(bytes, key === "crown-original.webp" ? 100 : brand ? 850 : 620) : Buffer.from(bytes);
+    const uri = "data:image/" + (png ? "png" : type) + ";base64," + data.toString("base64");
+    if (brand) STATIC_ART.set(key, uri);
+    return uri;
+  } catch {
+    return "";
   }
-
-  const ihdr = new Uint8Array(13);
-  const ihdrView = new DataView(ihdr.buffer);
-  ihdrView.setUint32(0, width, false);
-  ihdrView.setUint32(4, height, false);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 6; // RGBA
-  ihdr[10] = 0;
-  ihdr[11] = 0;
-  ihdr[12] = 0;
-
-  const idat = await zlibDeflate(raw);
-  const sig = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
-  const c1 = pngChunk("IHDR", ihdr);
-  const c2 = pngChunk("IDAT", idat);
-  const c3 = pngChunk("IEND", new Uint8Array(0));
-  const out = new Uint8Array(sig.length + c1.length + c2.length + c3.length);
-  let off = 0;
-  out.set(sig, off); off += sig.length;
-  out.set(c1, off); off += c1.length;
-  out.set(c2, off); off += c2.length;
-  out.set(c3, off);
-  return out;
 }
 
-function buildPosterSvg(params: {
-  kind: PosterKind;
-  template: PosterTemplate;
-  title: string;
-  subtitle: string;
-  badge: string;
-  leftName: string;
-  leftTrack: string;
-  rightName?: string;
-  rightTrack?: string;
-  scoreText?: string | null;
-  deadlineText?: string | null;
-  shareUrl: string;
-  winnerHighlight?: "A" | "B" | "TIE" | null;
-  adaptiveSeed?: string;
-}): string {
-  const spec = POSTER_SPECS[params.kind];
-  const { width: w, height: h } = spec;
-  const pal = TEMPLATE_PALETTES[params.template] ?? TEMPLATE_PALETTES.nebula_chrome;
-  const hue = hashHue(params.adaptiveSeed || params.leftName);
-  const adaptiveA = params.template === "nebula_chrome" ? `hsl(${265 + (hue % 40) - 20}, 92%, 62%)` : pal.a;
-  const isVertical = h > w;
-  const isWide = w > h * 1.3;
-  const qrSize = isWide ? 190 : isVertical ? 236 : 196;
-  const qrX = isWide ? w - qrSize - 84 : Math.round((w - qrSize) / 2);
-  const qrY = isWide ? h - qrSize - 80 : h - qrSize - (isVertical ? 140 : 72);
-
-  // Decorative stars generated deterministically
-  let stars = "";
-  for (let i = 0; i < 42; i++) {
-    const sx = ((hashHue(`x${i}${params.title}`) * 97 + i * 73) % (w - 40)) + 20;
-    const sy = ((hashHue(`y${i}${params.leftName}`) * 131 + i * 91) % (h - 40)) + 20;
-    const sr = (i % 5 === 0 ? 2.6 : 1.3);
-    stars += `<circle cx="${sx}" cy="${sy}" r="${sr}" fill="#FFFFFF" opacity="${(0.28 + (i % 5) * 0.14).toFixed(2)}"/>`;
-  }
-
-  const singleHero = params.kind === "rank_up" || params.kind === "king" || params.kind === "winner" || params.kind === "vote_me";
-
-  const centerY = isVertical ? 690 : isWide ? 470 : 470;
-  const vinylR = isWide ? 240 : isVertical ? 260 : 210;
-
-  const content = singleHero
-    ? `
-      <g transform="translate(${w / 2}, ${centerY})">
-        <circle r="${vinylR + 42}" fill="none" stroke="url(#gradChrome)" stroke-width="2" opacity="0.35"/>
-        <circle r="${vinylR}" fill="#090612" stroke="url(#gradChrome)" stroke-width="4"/>
-        <circle r="${vinylR - 26}" fill="none" stroke="${adaptiveA}" stroke-width="18" opacity="0.35" stroke-dasharray="180 420"/>
-        <circle r="${vinylR - 64}" fill="none" stroke="${pal.b}" stroke-width="10" opacity="0.35" stroke-dasharray="120 300"/>
-        <circle r="76" fill="url(#gradHero)"/>
-        <text y="12" text-anchor="middle" fill="#FFFFFF" font-family="Manrope, system-ui, sans-serif" font-weight="800" font-size="36" letter-spacing="2">CXR</text>
-      </g>
-      <text x="${w / 2}" y="${centerY + vinylR + 96}" text-anchor="middle" fill="url(#gradChrome)" font-family="Manrope, system-ui, sans-serif" font-weight="800" font-size="${isWide ? 72 : 68}" letter-spacing="-2">${escXml(params.leftName.slice(0, 22))}</text>
-      <text x="${w / 2}" y="${centerY + vinylR + 150}" text-anchor="middle" fill="#C9C2DC" font-family="Manrope, system-ui, sans-serif" font-weight="600" font-size="34">${escXml(params.leftTrack.slice(0, 34))}</text>
-      ${params.scoreText ? `<rect x="${w / 2 - 190}" y="${centerY + vinylR + 186}" width="380" height="68" rx="34" fill="rgba(255,255,255,0.09)" stroke="${pal.gold}" stroke-width="2"/><text x="${w / 2}" y="${centerY + vinylR + 231}" text-anchor="middle" fill="${pal.gold}" font-family="Manrope, system-ui, sans-serif" font-weight="800" font-size="34">${escXml(params.scoreText)}</text>` : ""}
-    `
-    : `
-      <g transform="translate(${w / 2}, ${centerY})">
-        <path d="M -${vinylR} 0 A ${vinylR} ${vinylR} 0 0 1 -8 -${vinylR} L -8 ${vinylR} A ${vinylR} ${vinylR} 0 0 1 -${vinylR} 0 Z" fill="${adaptiveA}" opacity="0.28" stroke="${adaptiveA}" stroke-width="3"/>
-        <path d="M ${vinylR} 0 A ${vinylR} ${vinylR} 0 0 1 8 ${vinylR} L 8 -${vinylR} A ${vinylR} ${vinylR} 0 0 1 ${vinylR} 0 Z" fill="${pal.b}" opacity="0.26" stroke="${pal.b}" stroke-width="3"/>
-        <line x1="0" y1="-${vinylR + 40}" x2="0" y2="${vinylR + 40}" stroke="#FFFFFF" stroke-width="3" opacity="0.85"/>
-        <rect x="-56" y="-56" width="112" height="112" rx="28" fill="#0B0718" stroke="url(#gradChrome)" stroke-width="3"/>
-        <text y="16" text-anchor="middle" fill="url(#gradChrome)" font-family="Manrope, system-ui, sans-serif" font-weight="900" font-size="46" letter-spacing="-1">VS</text>
-      </g>
-      <g>
-        <text x="${isWide ? 360 : w * 0.27}" y="${centerY + (isWide ? -10 : vinylR + 82)}" text-anchor="middle" fill="${params.winnerHighlight === "A" ? pal.gold : "#FFFFFF"}" font-family="Manrope, system-ui, sans-serif" font-weight="800" font-size="${isWide ? 56 : 44}">${escXml(params.leftName.slice(0, 16))}</text>
-        <text x="${isWide ? 360 : w * 0.27}" y="${centerY + (isWide ? 38 : vinylR + 126)}" text-anchor="middle" fill="#D5B8FF" font-family="Manrope, system-ui, sans-serif" font-weight="600" font-size="${isWide ? 28 : 24}">${escXml(params.leftTrack.slice(0, 22))}</text>
-        <text x="${isWide ? w - 360 : w * 0.73}" y="${centerY + (isWide ? -10 : vinylR + 82)}" text-anchor="middle" fill="${params.winnerHighlight === "B" ? pal.gold : "#FFFFFF"}" font-family="Manrope, system-ui, sans-serif" font-weight="800" font-size="${isWide ? 56 : 44}">${escXml((params.rightName || "СТОРОНА B").slice(0, 16))}</text>
-        <text x="${isWide ? w - 360 : w * 0.73}" y="${centerY + (isWide ? 38 : vinylR + 126)}" text-anchor="middle" fill="#A8EEFF" font-family="Manrope, system-ui, sans-serif" font-weight="600" font-size="${isWide ? 28 : 24}">${escXml((params.rightTrack || "Трек B").slice(0, 22))}</text>
-      </g>
-      ${params.scoreText ? `<rect x="${w / 2 - 160}" y="${centerY + vinylR + (isVertical ? 176 : -14)}" width="320" height="64" rx="32" fill="rgba(7,4,15,0.85)" stroke="url(#gradChrome)" stroke-width="2"/><text x="${w / 2}" y="${centerY + vinylR + (isVertical ? 218 : 28)}" text-anchor="middle" fill="#FFFFFF" font-family="Manrope, system-ui, sans-serif" font-weight="800" font-size="34">${escXml(params.scoreText)}</text>` : ""}
-    `;
-
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
-  <defs>
-    <linearGradient id="bgMain" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="${pal.bg0}"/>
-      <stop offset="50%" stop-color="${pal.bg1}"/>
-      <stop offset="100%" stop-color="${pal.bg2}"/>
-    </linearGradient>
-    <radialGradient id="nebulaA" cx="22%" cy="32%" r="55%">
-      <stop offset="0%" stop-color="${adaptiveA}" stop-opacity="0.58"/>
-      <stop offset="100%" stop-color="${adaptiveA}" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="nebulaB" cx="80%" cy="60%" r="55%">
-      <stop offset="0%" stop-color="${pal.b}" stop-opacity="0.46"/>
-      <stop offset="100%" stop-color="${pal.b}" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="gradChrome" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="50%" stop-color="${pal.rim}"/>
-      <stop offset="100%" stop-color="${pal.b}"/>
-    </linearGradient>
-    <linearGradient id="gradHero" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="${adaptiveA}"/>
-      <stop offset="100%" stop-color="${pal.b}"/>
-    </linearGradient>
-  </defs>
-  <rect width="${w}" height="${h}" fill="url(#bgMain)"/>
-  <rect width="${w}" height="${h}" fill="url(#nebulaA)"/>
-  <rect width="${w}" height="${h}" fill="url(#nebulaB)"/>
-  ${stars}
-  <rect x="36" y="36" width="${w - 72}" height="${h - 72}" rx="48" fill="none" stroke="url(#gradChrome)" stroke-width="2.5" opacity="0.5"/>
-  <g transform="translate(82, 92)">
-    <text fill="#FFFFFF" font-family="Manrope, system-ui, sans-serif" font-weight="900" font-size="34" letter-spacing="4">CXRNER</text>
-    <text x="176" fill="${pal.b}" font-family="Manrope, system-ui, sans-serif" font-weight="700" font-size="24" letter-spacing="5">ARENA</text>
-  </g>
-  <rect x="${w - 360}" y="68" width="276" height="48" rx="24" fill="rgba(255,255,255,0.09)" stroke="rgba(255,255,255,0.28)" stroke-width="1.5"/>
-  <text x="${w - 222}" y="100" text-anchor="middle" fill="#FFFFFF" font-family="Manrope, system-ui, sans-serif" font-weight="800" font-size="20" letter-spacing="2">${escXml(params.badge.slice(0, 18).toUpperCase())}</text>
-  <text x="${isWide ? 82 : w / 2}" y="${isVertical ? 235 : 196}" text-anchor="${isWide ? "start" : "middle"}" fill="url(#gradChrome)" font-family="Manrope, system-ui, sans-serif" font-weight="800" font-size="${isWide ? 56 : 52}" letter-spacing="-1.5">${escXml(params.title.slice(0, 28))}</text>
-  <text x="${isWide ? 82 : w / 2}" y="${isVertical ? 290 : 244}" text-anchor="${isWide ? "start" : "middle"}" fill="#B9B2C9" font-family="Manrope, system-ui, sans-serif" font-weight="600" font-size="28">${escXml(params.subtitle.slice(0, 44))}</text>
-  ${content}
-  ${params.deadlineText ? `<text x="${isWide ? 82 : w / 2}" y="${isWide ? h - 84 : qrY - 34}" text-anchor="${isWide ? "start" : "middle"}" fill="#D9D2EB" font-family="Manrope, system-ui, sans-serif" font-weight="700" font-size="24">${escXml(params.deadlineText)}</text>` : ""}
-  ${renderQrSvg(params.shareUrl, qrX, qrY, qrSize)}
-  <text x="${isWide ? 82 : w / 2}" y="${h - 46}" text-anchor="${isWide ? "start" : "middle"}" fill="#8E86A3" font-family="Manrope, system-ui, sans-serif" font-weight="600" font-size="20">Сканируй QR · ${escXml(params.shareUrl.replace(/^https?:\/\//, "").slice(0, 42))}</text>
-</svg>`;
+function buildPosterSvg(p: {
+  kind: PosterKind; template: PosterTemplate; title: string; subtitle: string; badge: string;
+  leftName: string; leftTrack: string; rightName?: string; rightTrack?: string;
+  scoreText: string | null; deadlineText: string | null; shareUrl: string;
+  leftArt: string; rightArt: string; sky: string; mark: string;
+}) {
+  const {width:w, height:h} = POSTER_SPECS[p.kind];
+  const pal = TEMPLATE_PALETTES[p.template];
+  const wide = w > h, story = h === 1920, portrait = h === 1350;
+  const solo = !p.rightName || ["king","rank_up"].includes(p.kind);
+  const mid = w / 2;
+  // Layout is in output pixels. Labels, metadata and QR each have a reserved row.
+  const cover = wide ? 500 : story ? solo ? 600 : 410 : portrait ? 520 : 355;
+  const top = wide ? 219 : story ? 500 : portrait ? 250 : 241;
+  const label = top + cover + (story ? 94 : 72);
+  const code = wide ? 222 : story ? 288 : portrait ? 242 : 196;
+  const qrY = wide ? 752 : story ? 1398 : portrait ? 1016 : 825;
+  const text = (value:string,x:number,y:number,size:number,width:number,fill="#fff",face="Oswald") => {
+    const letters = Array.from(value.trim().replace(/\s+/g," ")).slice(0,64);
+    const unit = face === "Oswald" ? .61 : .95;
+    const limit = Math.floor(width / (size * .52 * unit));
+    const show = letters.length > limit ? letters.slice(0,limit-1).join("")+"…" : letters.join("");
+    const px = Math.min(size, width / (Array.from(show).length * unit || 1));
+    return `<text x="${x}" y="${y}" text-anchor="middle" font-family="${face},sans-serif" font-weight="700" font-size="${px}" fill="${fill}">${escXml(show)}</text>`;
+  };
+  const image = (src:string,x:number,y:number,width:number,height:number,align="xMidYMid") =>
+    src ? `<image x="${x}" y="${y}" width="${width}" height="${height}" preserveAspectRatio="${align} slice" xlink:href="${src}"/>` : "";
+  const deck = (side:"A"|"B", x:number, name:string, track:string, src:string) => {
+    const dir = side === "A" ? -1 : 1;
+    const c = dir === -1 ? pal.a : pal.b;
+    const labelWidth = solo ? w - 120 : wide ? 694 : 455;
+    const offset = solo ? 0 : dir * cover * .28;
+    const grooves = Array.from({length:17},(_,i) => `<circle cx="${offset}" r="${cover*(.46-i*.016)}" fill="none" stroke="${c}" stroke-opacity=".3" stroke-width="1.6"/>`).join("");
+    return `<g transform="translate(${x} ${top+cover/2}) rotate(${solo ? 0 : dir*4})">
+      <circle cx="${offset}" r="${cover*.48}" stroke="${c}" stroke-width="3" fill="url(#vinyl)"/>${grooves}
+      <rect x="${-cover/2}" y="${-cover/2}" width="${cover}" height="${cover}" fill="url(#vinyl)" stroke="${c}" stroke-width="8"/>
+      ${image(src,-cover/2,-cover/2,cover,cover)}
+      ${!src ? text(solo ? "CX" : side,0,cover*.17,cover*.5,cover,c,"Unbounded") : ""}
+      <rect x="${-cover/2}" y="${-cover/2}" width="${cover}" height="${cover}" fill="none" stroke="white" stroke-width="2" stroke-opacity=".7"/>
+    </g>
+    ${text(name,x,label,solo ? 78 : 56,labelWidth)}
+    ${text(track,x,label+(story?57:45),story?39:33,labelWidth,"#ddd9ed")}`;
+  };
+  const meta = p.scoreText ? "ИТОГ   /   " + p.scoreText : p.deadlineText || p.subtitle;
+  const action = p.kind === "rank_up" ? "ПРОФИЛЬ АРТИСТА" : p.kind === "king" ? "ОТКРЫТЬ АРЕНУ" : p.kind === "bracket" ? "СЕТКА ТУРНИРА" : p.deadlineText ? "СЛУШАЙ И ГОЛОСУЙ" : "ОТКРЫТЬ БАТТЛ";
+  const left = solo ? mid : wide ? 425 : 288;
+  const tagY = story ? 205 : 82;
+  const time = wide && p.deadlineText
+    ? text("ГОЛОСОВАНИЕ ДО",mid,613,26,417,pal.rim,"Unbounded") +
+      text(p.deadlineText.replace("Голосование до ", ""),mid,670,39,445)
+    : text(meta,mid,wide?665:qrY-36,wide?36:story?40:32,wide?440:w-85,pal.rim);
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <defs>
+      <linearGradient id="vinyl" x2="1" y2="1"><stop stop-color="#080511"/><stop offset=".32" stop-color="#372c49"/><stop offset=".5" stop-color="#04040e"/><stop offset="1" stop-color="#18142c"/></linearGradient>
+      <linearGradient id="shade" x2="0" y2="1"><stop stop-color="${pal.bg0}" stop-opacity=".72"/><stop offset=".28" stop-color="${pal.bg1}" stop-opacity=".24"/><stop offset=".63" stop-color="${pal.bg0}" stop-opacity=".9"/><stop offset="1" stop-color="${pal.bg0}"/></linearGradient>
+      ${[pal.a,pal.b].map((c,i)=>`<radialGradient id="halo${i}"><stop stop-color="${c}" stop-opacity=".87"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient>`).join("")}
+    </defs>
+    <rect width="${w}" height="${h}" fill="${pal.bg0}"/>
+    ${image(p.sky,0,0,w,h*.84,"xMidYMin")}
+    <rect width="${w}" height="${h}" fill="url(#shade)"/>
+    <ellipse cx="0" cy="${top+cover*.6}" rx="${w*.58}" ry="${cover*1.45}" fill="url(#halo0)"/>
+    <ellipse cx="${w}" cy="${top+cover*.4}" rx="${w*.58}" ry="${cover*1.45}" fill="url(#halo1)"/>
+    <clipPath id="mark"><circle r="43" cx="92" cy="${tagY-15}"/></clipPath>
+    <g clip-path="url(#mark)">${image(p.mark,48,tagY-59,88,88)}</g>
+    ${text("CXRNER ARENA",304,tagY,33,328,"#fff","Unbounded")}
+    ${text(p.badge.toUpperCase(),w-260,tagY,32,404,pal.rim)}
+    <g transform="translate(${mid} ${story?369:177}) skewX(-10)">${text(p.title.toUpperCase(),0,0,story?98:81,w-140,"white","Unbounded")}</g>
+    ${deck("A",left,p.leftName,p.leftTrack,p.leftArt)}
+    ${solo ? "" : deck("B",w-left,p.rightName!,p.rightTrack || "",p.rightArt)}
+    ${solo ? "" : `<g transform="translate(${mid} ${top+cover*.62}) skewX(-13)">${text("VS",0,6,wide?115:73,wide?270:175,"#150e26","Unbounded")}${text("VS",0,0,wide?115:73,wide?270:175,"white","Unbounded")}</g>`}
+    ${time}
+    ${renderQrSvg(p.shareUrl,mid-code/2,qrY,code)}
+    ${text(action,mid,qrY+code+(story?64:40),story?36:25,wide?524:w-135,"#fff","Unbounded")}
+  </svg>`;
 }
 
 export async function generatePosterForEntity(
@@ -346,7 +172,11 @@ export async function generatePosterForEntity(
   const baseUrl = (opts.baseUrl || env.PUBLIC_BASE_URL || "https://cxrner-arena.kazumaiq-music.workers.dev").replace(/\/$/, "");
   const botHandle = "cxrner_arenabot";
 
-  // Return cached poster unless forced
+  const stage = opts.matchId ? await env.DB.prepare(
+    "SELECT status,voting_round,voting_closes_at,winner_side FROM matches WHERE id=?"
+  ).bind(opts.matchId).first() : null;
+  const revision = JSON.stringify([4, stage, opts.refCode ?? ""]);
+  // A revealed blind duel must never reuse its anonymous voting poster.
   if (!opts.force) {
     const cached = await env.DB.prepare(
       `SELECT * FROM posters
@@ -359,7 +189,7 @@ export async function generatePosterForEntity(
     )
       .bind(opts.kind, template, opts.matchId ?? null, opts.eventId ?? null, opts.userId ?? null, opts.side ?? null)
       .first<Record<string, unknown>>();
-    if (cached) {
+    if (cached && JSON.parse(String(cached.meta_json || "{}"))?.revision === revision) {
       return {
         id: String(cached.id),
         kind: String(cached.kind) as PosterKind,
@@ -388,15 +218,16 @@ export async function generatePosterForEntity(
   let deadlineText: string | null = null;
   let shareUrl = `https://t.me/${botHandle}`;
   let winnerHighlight: "A" | "B" | "TIE" | null = null;
-  let adaptiveSeed = opts.matchId || opts.userId || "cxrner";
+  let coverA = "", coverB = "";
 
   if (opts.matchId) {
     const m = await env.DB.prepare(
       `SELECT m.*, e.title AS event_title,
+              ta.cover_key AS cover_a, tb.cover_key AS cover_b, sa.cover_key AS sub_cover_a, sb.cover_key AS sub_cover_b,
               ta.artist_name AS ta_artist, ta.title AS ta_title,
               tb.artist_name AS tb_artist, tb.title AS tb_title,
-              sa.artist_name AS sa_artist, sa.track1_title AS sa_title,
-              sb.artist_name AS sb_artist, sb.track1_title AS sb_title
+              sa.artist_name AS sa_artist, CASE WHEN m.track_a_num=2 THEN sa.track2_title ELSE sa.track1_title END AS sa_title,
+              sb.artist_name AS sb_artist, CASE WHEN m.track_b_num=2 THEN sb.track2_title ELSE sb.track1_title END AS sb_title
        FROM matches m
        LEFT JOIN events e ON e.id = m.event_id
        LEFT JOIN artist_tracks ta ON ta.id = m.track_a_id
@@ -409,16 +240,18 @@ export async function generatePosterForEntity(
       .first<Record<string, unknown>>();
 
     if (m) {
-      const isBlindHidden = Number(m.is_blind ?? 0) === 1 && String(m.status) !== "revealed";
+      const isBlindHidden = (Number(m.is_auto) !== 1 || Number(m.is_blind) === 1) && String(m.status) !== "revealed";
       const gMode = (String(m.game_mode || "quick_battle")) as GameMode;
       badge = GAME_MODE_LABELS[gMode] || "ARENA BATTLE";
-      title = String(m.event_title || GAME_MODE_LABELS[gMode] || "CXRNER ARENA");
+      title = m.status === "revealed" ? "Итоги дуэли" : GAME_MODE_SHORT_RU[gMode] || "Баттл";
       subtitle = String(m.round_label || "Музыкальная дуэль");
-      adaptiveSeed = String(m.id);
+
       const startParam = `m_${String(m.id)}${opts.refCode ? `_r_${opts.refCode}` : ""}`;
       shareUrl = `https://t.me/${botHandle}?startapp=${startParam}`;
 
       if (!isBlindHidden) {
+        coverA = String(m.cover_a || m.sub_cover_a || "");
+        coverB = String(m.cover_b || m.sub_cover_b || "");
         leftName = String(m.ta_artist || m.sa_artist || "Артист A");
         leftTrack = String(m.ta_title || m.sa_title || "Трек A");
         rightName = String(m.tb_artist || m.sb_artist || "Артист B");
@@ -448,10 +281,11 @@ export async function generatePosterForEntity(
             // ignore
           }
         }
-        if (opts.kind === "winner") {
-          title = winnerHighlight === "TIE" ? "НИЧЬЯ НА АРЕНЕ" : "ПОБЕДИТЕЛЬ ДУЭЛИ";
+        if (opts.kind === "winner" && winnerHighlight !== "TIE") {
+          title = "ПОБЕДИТЕЛЬ ДУЭЛИ";
           badge = "VICTORY";
           if (winnerHighlight === "B") {
+            coverA = coverB;
             leftName = rightName;
             leftTrack = rightTrack;
           }
@@ -464,6 +298,7 @@ export async function generatePosterForEntity(
         title = isBlindHidden ? "СЛУШАЙ ВСЛЕПУЮ" : "ГОЛОСУЙ ЗА МЕНЯ";
         badge = "VOTE NOW";
         if (opts.side === "B") {
+          coverA = coverB;
           leftName = rightName || "ТРЕК B";
           leftTrack = rightTrack || "Трек B";
         }
@@ -485,7 +320,7 @@ export async function generatePosterForEntity(
       leftTrack = `Ранг ${rk.current} · ${u.xp} XP`;
       scoreText = `${u.mmr} MMR · ${u.wins} поб.`;
       shareUrl = `https://t.me/${botHandle}?startapp=u_${opts.userId}`;
-      adaptiveSeed = opts.userId;
+
     }
   } else if (opts.kind === "king") {
     const throne = await env.DB.prepare("SELECT * FROM king_throne ORDER BY updated_at DESC LIMIT 1")
@@ -512,6 +347,10 @@ export async function generatePosterForEntity(
   }
 
   const posterId = newId("pst");
+  const sky = await artwork(env, "arena-space.webp", true);
+  const mark = await artwork(env, "crown-original.webp", true);
+  const leftArt = await artwork(env,coverA);
+  const rightArt = rightName ? await artwork(env,coverB) : "";
   const svg = buildPosterSvg({
     kind: opts.kind,
     template,
@@ -525,8 +364,7 @@ export async function generatePosterForEntity(
     scoreText,
     deadlineText,
     shareUrl,
-    winnerHighlight,
-    adaptiveSeed,
+    leftArt, rightArt, sky, mark,
   });
 
   const svgKey = `posters/${posterId}.svg`;
@@ -535,12 +373,7 @@ export async function generatePosterForEntity(
     httpMetadata: { contentType: "image/svg+xml; charset=utf-8" },
   });
 
-  // Generate compact valid PNG for Telegram sendPhoto (client can upgrade to full 1080p PNG via upload-png)
-  const pngBytes = await renderCosmicPosterPng(spec.pngWidth, spec.pngHeight, template, shareUrl);
-  await env.MEDIA.put(pngKey, pngBytes, {
-    httpMetadata: { contentType: "image/png" },
-  });
-
+  // Rasterize on the first image request, outside matchmaking and its alarm budget.
   const now = nowUtcIso();
   await env.DB.prepare(
     `INSERT INTO posters (id, kind, template, format, match_id, event_id, user_id, side, r2_svg_key, r2_png_key, share_url, meta_json, created_at, updated_at)
@@ -558,7 +391,7 @@ export async function generatePosterForEntity(
       svgKey,
       pngKey,
       shareUrl,
-      JSON.stringify({ baseUrl, title }),
+      JSON.stringify({ baseUrl, title, revision }),
       now,
       now
     )

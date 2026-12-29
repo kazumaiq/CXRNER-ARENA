@@ -22,7 +22,7 @@ export function Waveform({
           { length: 52 },
           (_, i) => 0.2 + 0.56 * Math.abs(Math.sin(i * 0.42 + 0.3) * Math.cos(i * 0.14))
         );
-  const activeColor = side === "B" ? "#6ADFFF" : "#A357FF";
+  const activeColor = side === "B" ? "var(--ice)" : "var(--glow)";
   const activeBright = side === "B" ? "#D6F8FF" : "#EBD9FF";
 
   const seekAtClientX = (clientX: number) => {
