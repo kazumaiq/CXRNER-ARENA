@@ -926,21 +926,23 @@ export async function sweepExpiredMatchesAndAlerts(env: Env, baseUrl?: string): 
     await advanceTournamentIfReady(env, baseUrl);
   }
 
-  // 3) Recover any revealed autonomous match whose atomic progression batch did not commit (e.g. Worker crash)
+  // 3) Recover only explicit pending publications. Missing rows normally belong to pre-v4 matches.
   try {
     const unsettled = await env.DB.prepare(
       `SELECT m.id, m.winner_side
        FROM matches m
-       LEFT JOIN engagement_match_ledger l ON l.match_id = m.id
+       JOIN engagement_match_ledger l ON l.match_id = m.id
        WHERE m.status = 'revealed'
          AND m.is_auto = 1
          AND COALESCE(m.is_sandbox, 0) = 0
          AND m.user_a_id IS NOT NULL
          AND m.user_b_id IS NOT NULL
-         AND l.match_id IS NULL
-       ORDER BY m.published_at ASC
+         AND l.notes = 'pending:v4' AND l.settled_at IS NULL
+         AND m.winner_side IN ('A', 'B', 'TIE')
+         AND m.published_at <= ?
+       ORDER BY m.published_at ASC, m.id
        LIMIT 20`
-    ).all<{ id: string; winner_side: "A" | "B" | "TIE" | null }>();
+    ).bind(new Date(nowMs - 60_000).toISOString()).all<{ id: string; winner_side: "A" | "B" | "TIE" }>();
     if (unsettled.results.length > 0) {
       const { finalizeMatchProgression } = await import("./progression");
       for (const row of unsettled.results) {

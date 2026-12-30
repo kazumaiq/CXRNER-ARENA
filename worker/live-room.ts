@@ -1,3 +1,4 @@
+import { publishWithRecovery } from "./result-publication";
 import { finishAccess, canRespond, type FinishCommand, type FinishRequest } from "./finish";
 import { dispatchGameNotification } from "./notifications";
 import { DurableObject } from "cloudflare:workers";
@@ -1509,15 +1510,17 @@ export class LiveRoomDO extends DurableObject<Env> {
     const now = nowUtcIso();
     const winnerSubId = winnerSide === "A" ? match.sub_a_id : winnerSide === "B" ? match.sub_b_id : null;
 
-    const committed = await this.env.DB.prepare(
-      `UPDATE matches
-       SET status = 'revealed', scene = 'reveal', winner_side = ?, winner_sub_id = ?,
-           win_reason = ?, score_json = ?, voting_closes_at = NULL, published_at = ?, updated_at = ?
-       WHERE id = ? AND voting_round = ? AND (status <> 'revealed' OR ? = 1)`
-    )
-      .bind(winnerSide, winnerSubId, finalReason, JSON.stringify(score), now, now, match.id, effectiveRound, isManualOverride ? 1 : 0)
-      .run();
-    if (!committed.meta.changes) return { ok:true, snapshot:await this.getSnapshot(eventId, match.id, false, actor) };
+    const committed = await publishWithRecovery(this.env.DB, {
+      matchId: match.id,
+      round: effectiveRound,
+      winner: winnerSide,
+      winnerSubId,
+      reason: finalReason,
+      scoreJson: JSON.stringify(score),
+      now,
+      override: isManualOverride,
+    });
+    if (!committed) return { ok:true, snapshot:await this.getSnapshot(eventId, match.id, false, actor) };
     if (match.is_auto) {
       this.ctx.storage.sql.exec("INSERT OR IGNORE INTO room_idempotency VALUES (?, ?, ?)",
         `closed:${match.id}:r${effectiveRound}`, "{}", now);
