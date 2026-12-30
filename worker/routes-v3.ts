@@ -377,7 +377,6 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
     const id = c.req.param("id");
     const trk = await c.env.DB.prepare("SELECT user_id FROM artist_tracks WHERE id = ?").bind(id).first<{ user_id: string }>();
     if (!trk || (trk.user_id !== user.id && !isHostOrAdmin(user.role))) return c.json({ error: "forbidden" }, 403);
-    if (await trackLocked(c.env, id)) return c.json({ error: "track_locked", message: "Демка участвует в баттле, вызове или поиске" }, 409);
     const parsed = z
       .object({
         title: z.string().trim().min(1).max(80).optional(),
@@ -386,17 +385,26 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
       })
       .safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "invalid_payload" }, 400);
-    await c.env.DB.prepare(
-      `UPDATE artist_tracks SET title = COALESCE(?, title), genre = COALESCE(?, genre), is_public_demo = COALESCE(?, is_public_demo), updated_at = ? WHERE id = ?`
+    // During a battle the owner can remove a demo from the public
+    // catalog, but cannot publish it or modify the competing track.
+    const hideOnly = trk.user_id === user.id && parsed.data.isPublicDemo === false &&
+      parsed.data.title === undefined && parsed.data.genre === undefined;
+    if (!hideOnly && await trackLocked(c.env, id)) {
+      return c.json({ error: "track_locked", message: "Демка участвует в баттле, вызове или поиске. Попробуй после завершения." }, 409);
+    }
+    const updated = await c.env.DB.prepare(
+      `UPDATE artist_tracks SET title = COALESCE(?, title), genre = COALESCE(?, genre), is_public_demo = COALESCE(?, is_public_demo), updated_at = ? WHERE id = ? AND user_id = ?`
     )
       .bind(
         parsed.data.title ?? null,
         parsed.data.genre ?? null,
         parsed.data.isPublicDemo === undefined ? null : parsed.data.isPublicDemo ? 1 : 0,
         nowUtcIso(),
-        id
+        id,
+        trk.user_id
       )
       .run();
+    if (!updated.meta.changes) return c.json({ error: "track_not_found", message: "Демка не найдена" }, 404);
     return c.json({ ok: true });
   });
 
@@ -404,11 +412,16 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
     const user = c.get("user");
     if (!user) return c.json({ error: "unauthorized" }, 401);
     const id = c.req.param("id");
-    const trk = await c.env.DB.prepare("SELECT user_id FROM artist_tracks WHERE id = ?").bind(id).first<{ user_id: string }>();
+    const trk = await c.env.DB.prepare("SELECT user_id, is_public_demo FROM artist_tracks WHERE id = ?").bind(id).first<{ user_id: string; is_public_demo: number }>();
     if (!trk || (trk.user_id !== user.id && !isHostOrAdmin(user.role))) return c.json({ error: "forbidden" }, 403);
     if (await trackLocked(c.env, id)) return c.json({ error: "track_locked", message: "Демка участвует в баттле, вызове или поиске" }, 409);
     const history = await c.env.DB.prepare("SELECT 1 FROM matches WHERE track_a_id=? OR track_b_id=? LIMIT 1").bind(id,id).first();
-    if (history) return c.json({ error: "track_history", message: "Эта демка нужна для истории баттлов. Её можно скрыть из профиля." }, 409);
+    if (history) return c.json({
+      error: "track_history",
+      message: trk.is_public_demo
+        ? "Демка нужна для истории баттлов. Чтобы убрать её из профиля, нажми «Скрыть из профиля» на карточке демки."
+        : "Демка уже скрыта из публичного профиля. Она останется у тебя и в истории баттлов.",
+    }, 409);
     await c.env.DB.prepare("DELETE FROM artist_tracks WHERE id = ?").bind(id).run();
     return c.json({ ok: true });
   });

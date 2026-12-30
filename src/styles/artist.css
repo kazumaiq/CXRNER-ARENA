@@ -91,6 +91,9 @@ button:active:not(:disabled),.palette-link:active { transform:scale(.98); }
 .pass-title svg { flex:none; }
 .pass-title h1 { margin:0; font:900 clamp(22px,6.4vw,31px)/1.17 var(--arena-display); letter-spacing:-.06em; color:white; overflow-wrap:anywhere; }
 .pass-line { font-size:12px; color:var(--text-secondary); font-weight:700; overflow-wrap:anywhere; }
+.artist-bio { margin:8px 0 0; font-size:13px; line-height:1.5; color:var(--text-secondary); white-space:pre-line; overflow-wrap:anywhere; }
+.demo-visibility { display:block; width:100%; min-height:44px; padding:8px 10px; margin-bottom:5px; border:1px solid #fff3; border-radius:12px; color:var(--arena-acid); background:var(--ink); font-size:13px; font-weight:800; }
+.demo-visibility:disabled { opacity:.6; }
 .pass-numbers { display:grid; grid-template-columns:1.18fr 1fr 1fr 1.1fr; padding:14px 0; margin-top:14px; border-block:1px solid #fff2; }
 .pass-numbers div { text-align:center; display:grid; min-width:0; gap:4px; }
 .pass-numbers div+div { border-left:1px solid #fff2; }

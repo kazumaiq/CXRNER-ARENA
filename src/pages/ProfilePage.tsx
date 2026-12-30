@@ -1,7 +1,7 @@
 import { ThemePicker } from "../components/ThemePicker";
 import { QuestList } from "../components/QuestList";
 import { BrandMark } from "../components/BrandMark";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { ArtistTrackDTO, CosmeticDTO, GraphicsQuality, QuestDTO } from "../../shared/types";
 import { AnimatedNumber } from "../components/AnimatedNumber";
@@ -24,6 +24,7 @@ import {
 import { MatchmakingModal } from "../components/MatchmakingModal";
 import { SafeAvatar } from "../components/SafeAvatar";
 import { apiFetch } from "../lib/api";
+import { profileChanges, type ProfileDraft } from "../lib/profileDraft";
 import { useApp } from "../lib/appContext";
 import { DemoEditor, DemoSummary, playable } from "../components/DemoEditor";
 import { shareTelegramUrl, triggerHaptic } from "../lib/telegram";
@@ -78,36 +79,43 @@ export function ProfilePage() {
   const [removing, setRemoving] = useState("");
   const [copied, setCopied] = useState(false);
 
-  // Profile editor
-  const [editName, setEditName] = useState("");
-  const [editBio, setEditBio] = useState("");
-  const [editGenres, setEditGenres] = useState("");
-  const [editCollab, setEditCollab] = useState(false);
-  const [savingProfile, setSavingProfile] = useState(false);
+  const [visibilityId, setVisibilityId] = useState("");
+  const [visibilityError, setVisibilityError] = useState<{ id: string; message: string } | null>(null);
+  const trackBusy = Boolean(removing || visibilityId);
+  const trackRevision = useRef(0);
+  const userId = user?.id;
+  const [editor, setEditor] = useState<{ id: string; draft: ProfileDraft } | null>(null);
+  const draft = editor && editor.id === userId ? editor.draft : {};
+  const [saving, setSaving] = useState<"profile" | "notifications" | null>(null);
+  const savingProfile = saving !== null;
+  const [profileFeedback, setProfileFeedback] = useState("");
+  const [settingsError, setSettingsError] = useState("");
+
+  const changeDraft = (change: ProfileDraft) => {
+    if (!userId) return;
+    setProfileFeedback("");
+    setEditor({ id: userId, draft: { ...draft, ...change } });
+  };
 
   const loadData = useCallback(async () => {
-    if (!user) return;
+    if (!userId) return;
+    const revision = ++trackRevision.current;
     const [tRes, qRes, cRes, rRes] = await Promise.allSettled([
       apiFetch<{ tracks: ArtistTrackDTO[] }>("/api/tracks"),
       apiFetch<{ quests: QuestDTO[] }>("/api/quests"),
       apiFetch<{ cosmetics: CosmeticDTO[] }>("/api/cosmetics"),
       apiFetch<ReferralStats>("/api/referrals/me"),
     ]);
-    if (tRes.status === "fulfilled") setTracks(tRes.value.tracks);
+    if (revision === trackRevision.current && tRes.status === "fulfilled") setTracks(tRes.value.tracks);
     if (qRes.status === "fulfilled") setQuests(qRes.value.quests);
     if (cRes.status === "fulfilled") setCosmetics(cRes.value.cosmetics);
     if (rRes.status === "fulfilled") setRefs(rRes.value);
-  }, [user]);
+  }, [userId]);
 
   useEffect(() => {
     void loadData();
-    if (user) {
-      setEditName(user.displayName);
-      setEditBio(user.bio || "");
-      setEditGenres((user.genres || []).join(", "));
-      setEditCollab(Boolean(user.collabOpen));
-    }
-  }, [loadData, user]);
+    return () => { trackRevision.current++; };
+  }, [loadData]);
 
   useEffect(() => {
     if (devImpersonation) {
@@ -122,17 +130,53 @@ export function ProfilePage() {
     triggerHaptic("selection");
   };
 
-  const handleSaveSettings = async (patch: Record<string, unknown>) => {
-    setSavingProfile(true);
+  const handleSaveSettings = async (patch: Record<string, unknown>, profile = false) => {
+    if (!user || savingProfile) return;
+    setSaving(profile ? "profile" : "notifications");
+    if (profile) setProfileFeedback("");
+    else setSettingsError("");
     try {
       const res = await apiFetch<{ user: typeof user }>("/api/profile/settings", {
         method: "POST",
         body: JSON.stringify(patch),
       });
-      if (res.user) setUser(res.user);
+      if (res.user?.id !== user.id || ("bio" in patch && res.user.bio !== patch.bio)) {
+        throw new Error("profile_not_confirmed");
+      }
+      setUser(res.user);
+      if (profile) {
+        setEditor(null);
+        setProfileFeedback("Профиль сохранён");
+      }
       triggerHaptic("success");
+    } catch {
+      if (profile) setProfileFeedback("Не удалось подтвердить сохранение. Текст остался в форме. Попробуй ещё раз.");
+      else setSettingsError("Не удалось сохранить уведомления. Попробуй ещё раз.");
+      triggerHaptic("error");
     } finally {
-      setSavingProfile(false);
+      setSaving(null);
+    }
+  };
+
+  const toggleVisibility = async (track: ArtistTrackDTO) => {
+    if (trackBusy) return;
+    setVisibilityId(track.id);
+    setVisibilityError(null);
+    setNotice("");
+    const isPublicDemo = !track.isPublicDemo;
+    try {
+      const result = await apiFetch<{ ok: boolean }>("/api/tracks/" + encodeURIComponent(track.id), {
+        method: "PATCH", body: JSON.stringify({ isPublicDemo }),
+      });
+      if (!result.ok) throw new Error("Сервер не подтвердил изменение.");
+      trackRevision.current++;
+      setTracks(prev => prev.map(t => t.id === track.id ? { ...t, isPublicDemo } : t));
+      triggerHaptic("success");
+    } catch (err) {
+      setVisibilityError({ id: track.id, message: err instanceof Error ? err.message : "Не удалось изменить видимость" });
+      triggerHaptic("error");
+    } finally {
+      setVisibilityId("");
     }
   };
 
@@ -186,6 +230,8 @@ export function ProfilePage() {
     );
   }
 
+  const changes = profileChanges(user, draft);
+  const bio = draft.bio ?? user.bio ?? "";
   const bannerImg = BANNER_IMAGES[user.equippedBanner] || BANNER_IMAGES.nebula;
   const frameClass = user.equippedFrame !== "default" ? `rank-frame rank-frame--${user.equippedFrame}` : "";
   const isStaff = user.role === "admin" || user.role === "host" || user.role === "judge";
@@ -201,7 +247,7 @@ export function ProfilePage() {
             <div className={"pass-face " + frameClass}>
               <SafeAvatar src={user.avatarUrl} alt={user.displayName} size="100%" fontSize={26} />
             </div>
-            <button type="button" className="theme-shortcut" onClick={() => setActiveTab(tab === "settings" ? "arsenal" : "settings")}
+            <button type="button" className="theme-shortcut" disabled={savingProfile} onClick={() => setActiveTab(tab === "settings" ? "arsenal" : "settings")}
               aria-pressed={tab === "settings"} aria-label={tab === "settings" ? "К профилю" : "Настройки и тема арены"}>
               {tab === "settings" ? <><IconBack size={16} /> К профилю</> : <><span aria-hidden="true" /> Настройки <IconSliders size={16}/></>}
             </button>
@@ -210,6 +256,7 @@ export function ProfilePage() {
             <h1>{user.displayName}</h1><IconExternal size={18} />
           </Link>
           <div className="pass-line">{user.equippedTitle}{user.username && " · @" + user.username}</div>
+          {user.bio && <p className="artist-bio">{user.bio}</p>}
           <div className="pass-numbers">
             <div><b><AnimatedNumber value={user.mmr}/></b><span>MMR</span></div>
             <div><b><AnimatedNumber value={user.xp}/></b><span>XP</span></div>
@@ -238,11 +285,12 @@ export function ProfilePage() {
               track={editing === "new" ? undefined : editing}
               onCancel={() => setEditing(null)}
               onSaved={saved => {
+                trackRevision.current++;
                 setTracks(prev => [saved, ...prev.filter(t => t.id !== saved.id)]);
                 setEditing(null);
                 setNotice(saved.moderationStatus === "pending" ? "Демка отправлена на модерацию" : "Демка сохранена");
               }} /> : <>
-              <button type="button" className="arena-action" disabled={!!removing}
+              <button type="button" className="arena-action" disabled={trackBusy}
                 onClick={() => { setEditing("new"); setNotice(""); }}>
                 <IconUpload size={18}/> Добавить демку
               </button>
@@ -252,19 +300,31 @@ export function ProfilePage() {
                 <div className="demo-row"><DemoSummary track={t} /></div>
                 {t.previewUrl && <audio preload="none" controls src={t.previewUrl} aria-label={t.title}
                   onPlay={e => document.querySelectorAll("audio").forEach(a => { if (a !== e.currentTarget) a.pause(); })} />}
+                <div>
+                  <button type="button" className="demo-visibility" disabled={trackBusy}
+                    aria-label={(t.isPublicDemo ? "Скрыть из профиля " : "Показать в профиле ") + t.title}
+                    onClick={() => toggleVisibility(t)}>
+                    {visibilityId === t.id ? "Сохраняем…" : t.isPublicDemo ? "Скрыть из профиля" : "Показать в профиле"}
+                  </button>
+                  <div className="demo-caption" role="status">
+                    {t.isPublicDemo ? "Скрытие не затронет историю баттлов." : "Скрыта из профиля. В баттлах демка остаётся."}
+                  </div>
+                  {visibilityError?.id === t.id && <div role="alert" className="demo-error">{visibilityError.message}</div>}
+                </div>
                 <div className="demo-actions">
-                  <button type="button" disabled={!playable(t) || !!removing} onClick={() => { setChosen(t.id); setMmOpen(true); }}>
+                  <button type="button" disabled={!playable(t) || trackBusy} onClick={() => { setChosen(t.id); setMmOpen(true); }}>
                     <IconSwords size={14}/> В бой
                   </button>
-                  <button type="button" disabled={!!removing} onClick={() => {
+                  <button type="button" disabled={trackBusy} onClick={() => {
                     setNotice(""); setEditing(t);
                     requestAnimationFrame(() => document.getElementById("arsenal")?.scrollIntoView({ block: "nearest" }));
                   }}>Изменить</button>
-                  <button type="button" aria-label={"Удалить " + t.title} disabled={!!removing} onClick={async () => {
+                  <button type="button" aria-label={"Удалить " + t.title} disabled={trackBusy} onClick={async () => {
                     if (!window.confirm("Удалить демку «" + t.title + "»?")) return;
                     setRemoving(t.id);
                     try {
                       await apiFetch("/api/tracks/" + t.id, { method: "DELETE" });
+                      trackRevision.current++;
                       setTracks(prev => prev.filter(row => row.id !== t.id));
                       setNotice("Демка удалена");
                     } catch (err) { window.alert(err instanceof Error ? err.message : "Не удалось удалить демку"); }
@@ -373,28 +433,27 @@ export function ProfilePage() {
             <div className="cosmic-card-chamfer" style={{ padding: 16 }}>
               <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 10 }}>Публичный профиль</div>
               <div className="col" style={{ gap: 8 }}>
-                <input className="input" value={editName} onChange={(e) => setEditName(e.target.value)} placeholder="Отображаемое имя" />
-                <textarea className="textarea" value={editBio} onChange={(e) => setEditBio(e.target.value)} placeholder="О себе и своём звучании" />
-                <input className="input" value={editGenres} onChange={(e) => setEditGenres(e.target.value)} placeholder="Жанры через запятую (Electronic, Phonk)" />
+                <input className="input" disabled={savingProfile} value={draft.displayName ?? user.displayName}
+                  onChange={e => changeDraft({ displayName: e.target.value })} placeholder="Отображаемое имя" />
+                <label className="row-between" htmlFor="artist-bio">
+                  <span>О себе</span><small className="tabular">{bio.length} / 240</small>
+                </label>
+                <textarea id="artist-bio" className="textarea" rows={4} maxLength={240} disabled={savingProfile}
+                  value={bio} onChange={e => changeDraft({ bio: e.target.value })} placeholder="Расскажи о своём звучании" />
+                <input className="input" disabled={savingProfile} value={draft.genres ?? (user.genres || []).join(", ")}
+                  onChange={e => changeDraft({ genres: e.target.value })} placeholder="Жанры через запятую (Electronic, Phonk)" />
                 <label className="row" style={{ fontSize: 13, cursor: "pointer" }}>
-                  <input type="checkbox" className="toggle-switch" checked={editCollab} onChange={(e) => setEditCollab(e.target.checked)} />
+                  <input type="checkbox" className="toggle-switch" disabled={savingProfile}
+                    checked={draft.collabOpen ?? user.collabOpen} onChange={e => changeDraft({ collabOpen: e.target.checked })} />
                   <span>Открыт к сотрудничеству (Artist Network)</span>
                 </label>
-                <button
-                  type="button"
-                  className="btn-milky"
-                  disabled={savingProfile}
-                  onClick={() =>
-                    handleSaveSettings({
-                      displayName: editName,
-                      bio: editBio,
-                      genres: editGenres.split(",").map((s) => s.trim()).filter(Boolean),
-                      collabOpen: editCollab,
-                    })
-                  }
-                >
-                  {savingProfile ? "Сохраняем..." : "Сохранить профиль"}
+                {changes.error && <div role="alert" className="demo-error">{changes.error}</div>}
+                <button type="button" className="btn-milky"
+                  disabled={savingProfile || !changes.patch || !Object.keys(changes.patch).length}
+                  onClick={() => changes.patch && handleSaveSettings(changes.patch, true)}>
+                  {saving === "profile" ? "Сохраняем…" : "Сохранить профиль"}
                 </button>
+                {profileFeedback && <div role="status" className={editor ? "demo-error" : "demo-notice"}>{profileFeedback}</div>}
               </div>
             </div>
 
@@ -441,11 +500,13 @@ export function ProfilePage() {
                     <input
                       type="checkbox"
                       className="toggle-switch"
+                      disabled={savingProfile}
                       checked={val}
                       onChange={(e) => handleSaveSettings({ [key]: e.target.checked })}
                     />
                   </label>
                 ))}
+                {settingsError && <div role="alert" className="demo-error">{settingsError}</div>}
               </div>
             </div>
           </div>

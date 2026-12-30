@@ -182,7 +182,7 @@ export function UserProfilePage() {
             <div style={{ fontSize: 12, color: "var(--gold)", fontWeight: 800 }}>
               {extras?.equippedTitle || "Игрок арены"} {u.username ? `· @${u.username}` : ""}
             </div>
-            {u.bio && <p style={{ fontSize: 13, color: "var(--text-secondary)", margin: "8px 0 0" }}>{u.bio}</p>}
+            {u.bio && <p className="artist-bio">{u.bio}</p>}
 
             <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6, marginTop: 14 }}>
               <div className="liquid-glass" style={{ padding: "8px 6px", borderRadius: 12, textAlign: "center" }}>
