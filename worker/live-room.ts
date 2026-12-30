@@ -525,6 +525,18 @@ export class LiveRoomDO extends DurableObject<Env> {
     }
   }
 
+  async scheduleMatchmakingSweep(delayMs: number): Promise<{ scheduledAt: number }> {
+    await this.ctx.storage.put("mm_sweep_enabled", 1);
+    const target = Date.now() + Math.max(1000, Math.min(300_000, Math.round(delayMs)));
+    const existing = await this.ctx.storage.getAlarm();
+    // Keep the earlier alarm so we never delay an imminent 15/30/60s boundary
+    if (existing === null || target < existing) {
+      await this.ctx.storage.setAlarm(target);
+      return { scheduledAt: target };
+    }
+    return { scheduledAt: existing };
+  }
+
   private buildTrackPreview(
     matchId: string,
     side: "A" | "B",
@@ -1669,6 +1681,19 @@ export class LiveRoomDO extends DurableObject<Env> {
   }
 
   async alarm(): Promise<void> {
+    const isMmSweep = await this.ctx.storage.get<number>("mm_sweep_enabled");
+    if (isMmSweep) {
+      const { computeNextMatchmakingDelayMs, runMatchmakingSweep } = await import("./matchmaker");
+      await runMatchmakingSweep(this.env);
+      const nextDelay = await computeNextMatchmakingDelayMs(this.env);
+      if (nextDelay !== null) {
+        await this.ctx.storage.setAlarm(Date.now() + nextDelay);
+      } else {
+        await this.ctx.storage.delete("mm_sweep_enabled");
+      }
+      return;
+    }
+
     const meta = this.ctx.storage.sql.exec<RoomMeta>("SELECT * FROM room_meta WHERE id = 1").toArray()[0];
     if (!meta || !meta.active_match_id) return;
 

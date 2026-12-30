@@ -15,6 +15,7 @@ import {
   launchMatchFromTracks,
   registerForTournament,
   runMatchmakingSweep,
+  scheduleMatchmakingAlarmIfNeeded,
   sweepExpiredMatchesAndAlerts,
 } from "./matchmaker";
 import { detectAudioFormat, detectImageFormat, isWavMetadataClean, mimeForFormat } from "./media";
@@ -496,7 +497,7 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
     }
 
     const posRow = await c.env.DB.prepare(
-      "SELECT COUNT(DISTINCT user_id) AS c FROM matchmaking_queue WHERE game_mode = ? AND status IN ('searching','matching') AND is_sandbox = 0"
+      "SELECT COUNT(DISTINCT user_id) AS c FROM matchmaking_queue WHERE game_mode = ? AND status = 'searching' AND is_sandbox = 0"
     )
       .bind(parsed.data.gameMode)
       .first<{ c: number }>();
@@ -505,6 +506,7 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
     const waitSec = fresh?.joined_at ? Math.max(0, Math.round((Date.now() - Date.parse(fresh.joined_at)) / 1000)) : 0;
     const stage = getMatchmakingStage(waitSec, eng);
     const uniqueParticipants = Math.max(1, Number(posRow?.c ?? 1));
+    await scheduleMatchmakingAlarmIfNeeded(c.env);
 
     return c.json({
       ok: true,
@@ -543,14 +545,14 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
            FROM matchmaking_queue q
            LEFT JOIN artist_tracks t ON t.id = q.track_id
            LEFT JOIN matches m ON m.id = q.matched_match_id
-           WHERE q.user_id = ? AND q.status IN ('searching','matching','matched')
+           WHERE q.user_id = ? AND q.status IN ('searching','matched')
            ORDER BY q.joined_at DESC LIMIT 10`
         )
           .bind(user.id)
           .all<Record<string, unknown>>();
 
     const modeCountsRows = await c.env.DB.prepare(
-      "SELECT game_mode, COUNT(DISTINCT user_id) AS c FROM matchmaking_queue WHERE status IN ('searching','matching') AND is_sandbox = 0 GROUP BY game_mode"
+      "SELECT game_mode, COUNT(DISTINCT user_id) AS c FROM matchmaking_queue WHERE status = 'searching' AND is_sandbox = 0 GROUP BY game_mode"
     ).all<{ game_mode: string; c: number }>();
     const modeCounts = new Map(modeCountsRows.results.map((r) => [r.game_mode, Number(r.c)]));
     const nowMs = Date.now();
@@ -581,7 +583,7 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
           matchStatus,
           activeMatch,
           uniqueParticipants: modeCounts.get(gameMode) ?? 0,
-          includesSelf: r.status === "searching" || r.status === "matching",
+          includesSelf: r.status === "searching",
           waitSec,
           stage: getMatchmakingStage(waitSec, eng),
           joinedAt,
@@ -602,11 +604,11 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
         .bind(qid, user.id)
         .first<{ game_mode: string }>();
       cancelledMode = existing?.game_mode ?? null;
-      await c.env.DB.prepare("UPDATE matchmaking_queue SET status = 'cancelled', updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('searching','matching')")
+      await c.env.DB.prepare("UPDATE matchmaking_queue SET status = 'cancelled', updated_at = ? WHERE id = ? AND user_id = ? AND status = 'searching'")
         .bind(now, qid, user.id)
         .run();
     } else {
-      await c.env.DB.prepare("UPDATE matchmaking_queue SET status = 'cancelled', updated_at = ? WHERE user_id = ? AND status IN ('searching','matching')")
+      await c.env.DB.prepare("UPDATE matchmaking_queue SET status = 'cancelled', updated_at = ? WHERE user_id = ? AND status = 'searching'")
         .bind(now, user.id)
         .run();
     }

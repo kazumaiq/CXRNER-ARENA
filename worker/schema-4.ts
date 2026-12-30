@@ -150,6 +150,12 @@ const V4_STATEMENTS: string[] = [
      created_at TEXT NOT NULL
    )`,
   `CREATE INDEX IF NOT EXISTS idx_eng_flags_audit_time ON engagement_flags_audit(created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS engagement_queue_claims (
+     queue_id TEXT PRIMARY KEY REFERENCES matchmaking_queue(id) ON DELETE CASCADE,
+     claim_token TEXT NOT NULL,
+     claimed_at TEXT NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_eng_qclaims_time ON engagement_queue_claims(claimed_at)`,
   `INSERT OR IGNORE INTO game_settings (key, value_json, updated_at) VALUES
      ('eng_seasons_enabled', '0', '2026-12-30T00:00:00.000Z'),
      ('eng_arena_night_enabled', '0', '2026-12-30T00:00:00.000Z'),

@@ -210,7 +210,7 @@ export async function launchMatchFromTracks(
 /**
  * Matches compatible artists currently searching in matchmaking_queue.
  * - Pre-filters invalid tracks so stale entries never block valid pairs behind them.
- * - Atomically claims both rows (status='matching') before launching, rolling back on failure.
+ * - Atomically claims both rows via engagement_queue_claims before launching, releasing on failure.
  * - Never adds rows to `used` before launch succeeds (if B fails, A remains eligible for C).
  * - Uses 15/30/60s dynamic expansion rules with free genre by default.
  */
@@ -238,13 +238,11 @@ export async function runMatchmakingSweep(
   const nowMs = opts?.nowMs ?? Date.now();
   const now = new Date(nowMs).toISOString();
 
-  // Recover any stale 'matching' claims older than 2 minutes (crash safety)
+  // Clean up any stale queue claims older than 2 minutes (crash safety)
   try {
     const staleBefore = new Date(nowMs - 2 * 60 * 1000).toISOString();
-    await env.DB.prepare(
-      "UPDATE matchmaking_queue SET status = 'searching', updated_at = ? WHERE status = 'matching' AND updated_at < ?"
-    )
-      .bind(now, staleBefore)
+    await env.DB.prepare("DELETE FROM engagement_queue_claims WHERE claimed_at < ?")
+      .bind(staleBefore)
       .run();
   } catch {
     // Non-fatal
@@ -347,11 +345,13 @@ export async function runMatchmakingSweep(
       const b = entries[cand.idx]!;
       if (matchedIds.has(b.id) || failedIds.has(b.id)) continue;
 
-      // Atomically claim A then B
+      // Atomically claim A then B via engagement_queue_claims (respects CHECK constraint on matchmaking_queue.status)
+      const claimToken = newId("clm");
       const claimA = await env.DB.prepare(
-        "UPDATE matchmaking_queue SET status = 'matching', updated_at = ? WHERE id = ? AND status = 'searching'"
+        `INSERT OR IGNORE INTO engagement_queue_claims (queue_id, claim_token, claimed_at)
+         SELECT id, ?, ? FROM matchmaking_queue WHERE id = ? AND status = 'searching'`
       )
-        .bind(now, a.id)
+        .bind(claimToken, now, a.id)
         .run();
       if (!claimA.meta?.changes) {
         matchedIds.add(a.id);
@@ -359,16 +359,14 @@ export async function runMatchmakingSweep(
       }
 
       const claimB = await env.DB.prepare(
-        "UPDATE matchmaking_queue SET status = 'matching', updated_at = ? WHERE id = ? AND status = 'searching'"
+        `INSERT OR IGNORE INTO engagement_queue_claims (queue_id, claim_token, claimed_at)
+         SELECT id, ?, ? FROM matchmaking_queue WHERE id = ? AND status = 'searching'`
       )
-        .bind(now, b.id)
+        .bind(claimToken, now, b.id)
         .run();
       if (!claimB.meta?.changes) {
-        // Release A and try next candidate
-        await env.DB.prepare(
-          "UPDATE matchmaking_queue SET status = 'searching', updated_at = ? WHERE id = ? AND status = 'matching'"
-        )
-          .bind(now, a.id)
+        await env.DB.prepare("DELETE FROM engagement_queue_claims WHERE queue_id = ? AND claim_token = ?")
+          .bind(a.id, claimToken)
           .run();
         matchedIds.add(b.id);
         continue;
@@ -388,11 +386,12 @@ export async function runMatchmakingSweep(
       if (launch.ok) {
         await env.DB.batch([
           env.DB.prepare(
-            "UPDATE matchmaking_queue SET status = 'matched', matched_match_id = ?, matched_at = ?, updated_at = ? WHERE id = ?"
+            "UPDATE matchmaking_queue SET status = 'matched', matched_match_id = ?, matched_at = ?, updated_at = ? WHERE id = ? AND status = 'searching'"
           ).bind(launch.matchId, now, now, a.id),
           env.DB.prepare(
-            "UPDATE matchmaking_queue SET status = 'matched', matched_match_id = ?, matched_at = ?, updated_at = ? WHERE id = ?"
+            "UPDATE matchmaking_queue SET status = 'matched', matched_match_id = ?, matched_at = ?, updated_at = ? WHERE id = ? AND status = 'searching'"
           ).bind(launch.matchId, now, now, b.id),
+          env.DB.prepare("DELETE FROM engagement_queue_claims WHERE queue_id IN (?, ?) AND claim_token = ?").bind(a.id, b.id, claimToken),
         ]);
         matchedIds.add(a.id);
         matchedIds.add(b.id);
@@ -409,13 +408,12 @@ export async function runMatchmakingSweep(
         }
         break;
       } else {
-        // Launch failed: roll both back to searching and skip the failing pair
+        // Launch failed: release both claims and skip the failing candidate
         bumpReject(launch.error);
         await incrementQueueStat(env, a.game_mode, launch.error);
-        await env.DB.batch([
-          env.DB.prepare("UPDATE matchmaking_queue SET status = 'searching', updated_at = ? WHERE id = ? AND status = 'matching'").bind(now, a.id),
-          env.DB.prepare("UPDATE matchmaking_queue SET status = 'searching', updated_at = ? WHERE id = ? AND status = 'matching'").bind(now, b.id),
-        ]);
+        await env.DB.prepare("DELETE FROM engagement_queue_claims WHERE queue_id IN (?, ?) AND claim_token = ?")
+          .bind(a.id, b.id, claimToken)
+          .run();
         if (launch.error === "track_not_found" || launch.error === "track_not_ready") {
           failedIds.add(b.id);
         }
@@ -428,6 +426,46 @@ export async function runMatchmakingSweep(
   }
 
   return { matchedCount: matchIds.length, matchIds, waitingReasons, rejectReasons };
+}
+
+/**
+ * Computes milliseconds until the next 15/30/60s stage boundary for any searching non-sandbox queue entry.
+ * Returns null if no entries are currently searching.
+ */
+export async function computeNextMatchmakingDelayMs(env: Env, nowMs = Date.now()): Promise<number | null> {
+  const rows = await env.DB.prepare(
+    "SELECT joined_at FROM matchmaking_queue WHERE status = 'searching' AND is_sandbox = 0 ORDER BY joined_at ASC LIMIT 50"
+  ).all<{ joined_at: string }>();
+  if (rows.results.length === 0) return null;
+
+  const eng = await getEngagementSettings(env);
+  const boundaries = [eng.mmrExpandSec, eng.genreRelaxSec, eng.openMatchSec];
+  let bestDelayMs = 60_000;
+
+  for (const r of rows.results) {
+    const joinedMs = Date.parse(r.joined_at);
+    if (!Number.isFinite(joinedMs)) continue;
+    const waitSec = Math.max(0, (nowMs - joinedMs) / 1000);
+    for (const b of boundaries) {
+      if (waitSec < b) {
+        bestDelayMs = Math.min(bestDelayMs, Math.max(1000, Math.ceil((b - waitSec) * 1000)));
+        break;
+      }
+    }
+  }
+  return bestDelayMs;
+}
+
+export async function scheduleMatchmakingAlarmIfNeeded(env: Env): Promise<{ scheduledAt: number | null }> {
+  try {
+    const delayMs = await computeNextMatchmakingDelayMs(env);
+    if (delayMs === null) return { scheduledAt: null };
+    const stub = env.LIVE_ROOM.getByName("matchmaker:global");
+    return await stub.scheduleMatchmakingSweep(delayMs);
+  } catch (err) {
+    console.error(JSON.stringify({ event: "mm_alarm_schedule_error", error: err instanceof Error ? err.message : String(err) }));
+    return { scheduledAt: null };
+  }
 }
 
 export async function createFriendChallenge(

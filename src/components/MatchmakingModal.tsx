@@ -76,7 +76,7 @@ export function MatchmakingModal({
 
         // Restore ONLY an active searching/matching entry in the same mode (never reopen finished matches)
         const searching = statusRes.entries.find(
-          (e) => (e.status === "searching" || e.status === "matching") && e.gameMode === initialMode
+          (e) => e.status === "searching" && e.gameMode === initialMode
         );
         if (searching && !targetUserId) {
           setRadarState({

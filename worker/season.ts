@@ -45,7 +45,8 @@ export async function getGenesisDraftState(env: Env): Promise<Season4DTO> {
 export async function publishGenesisSeason(
   env: Env,
   actorUserId: string,
-  confirm: boolean
+  confirm: boolean,
+  endPreviousSeason = false
 ): Promise<{ ok: true; season: Season4DTO } | { ok: false; error: string; message: string }> {
   if (!confirm) {
     return { ok: false, error: "confirmation_required", message: "Требуется явное подтверждение публикации GENESIS" };
@@ -56,16 +57,22 @@ export async function publishGenesisSeason(
   }
 
   const now = nowUtcIso();
-  await env.DB.batch([
-    env.DB.prepare("UPDATE seasons SET status = 'ended', updated_at = ? WHERE id != ? AND status = 'active'").bind(now, GENESIS_BOUNDS_UTC.id),
+  const stmts: D1PreparedStatement[] = [];
+  if (endPreviousSeason) {
+    stmts.push(
+      env.DB.prepare("UPDATE seasons SET status = 'ended', updated_at = ? WHERE id != ? AND status = 'active'").bind(now, GENESIS_BOUNDS_UTC.id)
+    );
+  }
+  stmts.push(
     env.DB.prepare("UPDATE seasons SET status = 'active', subtitle = 'Сезон 1–14 января 2027', updated_at = ? WHERE id = ?").bind(now, GENESIS_BOUNDS_UTC.id),
     env.DB.prepare(
       "INSERT INTO game_settings (key, value_json, updated_at) VALUES ('eng_genesis_status', '\"published\"', ?) ON CONFLICT(key) DO UPDATE SET value_json = '\"published\"', updated_at = excluded.updated_at"
     ).bind(now),
     env.DB.prepare(
       "INSERT INTO engagement_flags_audit (id, actor_user_id, setting_key, old_value, new_value, created_at) VALUES (?, ?, 'eng_genesis_status', ?, 'published', ?)"
-    ).bind(newId("efa"), actorUserId, settings.genesisStatus, now),
-  ]);
+    ).bind(newId("efa"), actorUserId, settings.genesisStatus, now)
+  );
+  await env.DB.batch(stmts);
 
   return { ok: true, season: await getGenesisDraftState(env) };
 }
