@@ -28,7 +28,7 @@ export async function isRepeatOfficialPairIn24h(
   const row = await env.DB.prepare(
     `SELECT COUNT(*) AS c FROM matches
      WHERE id != ?
-       AND status IN ('finished', 'published')
+       AND status IN ('closed', 'revealed')
        AND COALESCE(is_sandbox, 0) = 0
        AND updated_at >= ?
        AND ((user_a_id = ? AND user_b_id = ?) OR (user_a_id = ? AND user_b_id = ?))`

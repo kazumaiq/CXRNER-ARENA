@@ -65,7 +65,10 @@ export async function getUserListenerSummary(env: Env, userId: string): Promise<
   forecastAccuracy: number;
 }> {
   const [votesRow, fcRow] = await Promise.all([
-    env.DB.prepare("SELECT COUNT(*) AS c FROM match_votes WHERE user_id = ?")
+    env.DB.prepare(`SELECT COUNT(*) AS c FROM users u
+       JOIN match_votes v ON v.telegram_id = u.telegram_id AND v.voter_kind = 'audience'
+       JOIN matches m ON m.id = v.match_id AND m.is_sandbox = 0
+       WHERE u.id = ? AND u.is_sandbox = 0`)
       .bind(userId)
       .first<{ c: number }>(),
     env.DB.prepare(

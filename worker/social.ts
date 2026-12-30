@@ -32,7 +32,9 @@ export async function placeMatchForecast(
 
   // Must be before user's own vote
   const existingVote = await env.DB.prepare(
-    "SELECT id FROM match_votes WHERE match_id = ? AND user_id = ? LIMIT 1"
+    `SELECT v.id FROM match_votes v
+     JOIN users u ON u.telegram_id = v.telegram_id
+     WHERE v.match_id = ? AND u.id = ? LIMIT 1`
   )
     .bind(input.matchId, input.userId)
     .first<{ id: string }>();
@@ -75,8 +77,8 @@ export async function getRecommendedMatches(env: Env, userId: string, limit = 10
      LEFT JOIN users ub ON ub.id = m.user_b_id
      WHERE m.status = 'voting' AND COALESCE(m.is_sandbox, 0) = 0
        AND (
-         m.user_a_id IN (SELECT followee_id FROM follows WHERE follower_id = ?)
-         OR m.user_b_id IN (SELECT followee_id FROM follows WHERE follower_id = ?)
+         m.user_a_id IN (SELECT following_user_id FROM follows WHERE follower_user_id = ?)
+         OR m.user_b_id IN (SELECT following_user_id FROM follows WHERE follower_user_id = ?)
        )
      ORDER BY votes_count DESC, m.created_at DESC
      LIMIT ?`
@@ -121,22 +123,22 @@ export async function notifyFollowersOfDuel(
   input: { matchId: string; userAId: string; userBId: string; isBlind: boolean; title: string }
 ): Promise<number> {
   const rows = await env.DB.prepare(
-    `SELECT DISTINCT follower_id FROM follows WHERE followee_id IN (?, ?) LIMIT 200`
+    `SELECT DISTINCT follower_user_id FROM follows WHERE following_user_id IN (?, ?) LIMIT 200`
   )
     .bind(input.userAId, input.userBId)
-    .all<{ follower_id: string }>();
+    .all<{ follower_user_id: string }>();
 
   let sent = 0;
   for (const r of rows.results) {
-    if (r.follower_id === input.userAId || r.follower_id === input.userBId) continue;
+    if (r.follower_user_id === input.userAId || r.follower_user_id === input.userBId) continue;
     await dispatchGameNotification(env, {
-      userId: r.follower_id,
+      userId: r.follower_user_id,
       kind: "battle_started",
       title: input.isBlind ? "Новая слепая дуэль" : "Новая дуэль у вашей подписки",
       body: input.title,
       actionUrl: `/match/${input.matchId}`,
       actionLabel: "Слушать и голосовать →",
-      dedupKey: `follower_duel:${input.matchId}:${r.follower_id}`,
+      dedupKey: `follower_duel:${input.matchId}:${r.follower_user_id}`,
     });
     sent++;
   }

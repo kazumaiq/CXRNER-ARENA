@@ -567,7 +567,7 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
           r.status === "matched" &&
           r.matched_match_id &&
           matchStatus &&
-          !["finished", "published", "cancelled"].includes(matchStatus)
+          !["closed", "revealed"].includes(matchStatus)
         );
         return {
           id: String(r.id),

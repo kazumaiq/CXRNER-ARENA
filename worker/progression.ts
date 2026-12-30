@@ -1,6 +1,9 @@
 import { computeRank, type GameMode, type QuestDTO } from "../shared/types";
 import { awardXpAndCoins } from "./auth";
 import { newId } from "./crypto";
+import { getEngagementSettings } from "./engagement";
+import { evaluateSettlementEligibility } from "./rules";
+import { isRepeatOfficialPairIn24h, settleMatchEngagement4 } from "./settlement";
 import { dispatchGameNotification, recordActivity } from "./notifications";
 import { generatePoster } from "./posters";
 import { nowUtcIso } from "./time";
@@ -453,6 +456,39 @@ export async function finalizeMatchProgression(
   let mmrDeltaB = 0;
   const rankUpUserIds: string[] = [];
 
+  const engSettings = await getEngagementSettings(env);
+  const votesRow = await env.DB.prepare("SELECT COUNT(*) AS c FROM match_votes WHERE match_id = ?")
+    .bind(match.id)
+    .first<{ c: number }>();
+  const totalVotes = Number(votesRow?.c ?? 0);
+  const repeat24h =
+    userAId && userBId && userAId !== userBId
+      ? await isRepeatOfficialPairIn24h(env, match.id, userAId, userBId, engSettings.rankedCooldownHours)
+      : false;
+  const eligibility = evaluateSettlementEligibility({
+    gameMode: match.game_mode,
+    totalVotes,
+    repeatOfficialPairIn24h: repeat24h,
+    isSandbox: false,
+    settings: engSettings,
+  });
+
+  const mappedWinner: "a" | "b" | "draw" =
+    winnerSide === "A" ? "a" : winnerSide === "B" ? "b" : "draw";
+
+  if (!eligibility.countStats) {
+    await settleMatchEngagement4(env, {
+      matchId: match.id,
+      gameMode: match.game_mode,
+      userAId: userAId ?? null,
+      userBId: userBId ?? null,
+      winnerSide: mappedWinner,
+      totalVotes,
+      isSandbox: false,
+    });
+    return { mmrDeltaA: 0, mmrDeltaB: 0, rankUpUserIds: [] };
+  }
+
   if (userAId && userBId && userAId !== userBId) {
     const [uA, uB] = await Promise.all([
       env.DB.prepare("SELECT id, xp, mmr, peak_mmr, win_streak, best_streak, display_name FROM users WHERE id = ?")
@@ -464,11 +500,17 @@ export async function finalizeMatchProgression(
     ]);
 
     if (uA && uB) {
-      const kFactor = match.game_mode === "ranked_battle" ? 36 : match.game_mode === "tournament" || match.game_mode === "king_of_arena" ? 32 : 20;
-      const scoreA: 0 | 0.5 | 1 = winnerSide === "A" ? 1 : winnerSide === "B" ? 0 : 0.5;
-      const elo = computeEloDelta(uA.mmr ?? 1000, uB.mmr ?? 1000, scoreA, kFactor);
-      mmrDeltaA = elo.deltaA;
-      mmrDeltaB = elo.deltaB;
+      if (eligibility.awardMmr) {
+        const kFactor = match.game_mode === "ranked_battle" ? 36 : match.game_mode === "tournament" || match.game_mode === "king_of_arena" ? 32 : 20;
+        const scoreA: 0 | 0.5 | 1 = winnerSide === "A" ? 1 : winnerSide === "B" ? 0 : 0.5;
+        const elo = computeEloDelta(uA.mmr ?? 1000, uB.mmr ?? 1000, scoreA, kFactor);
+        mmrDeltaA = elo.deltaA;
+        mmrDeltaB = elo.deltaB;
+      } else {
+        // friend_battle never changes MMR
+        mmrDeltaA = 0;
+        mmrDeltaB = 0;
+      }
 
       const applyPlayer = async (
         u: { id: string; xp: number; mmr: number; peak_mmr: number; win_streak: number; best_streak: number; display_name: string },
@@ -585,6 +627,20 @@ export async function finalizeMatchProgression(
       await env.DB.prepare("UPDATE matches SET mmr_delta_a = ?, mmr_delta_b = ?, updated_at = ? WHERE id = ?")
         .bind(mmrDeltaA, mmrDeltaB, now, match.id)
         .run();
+
+      try {
+        await settleMatchEngagement4(env, {
+          matchId: match.id,
+          gameMode: match.game_mode,
+          userAId: userAId ?? null,
+          userBId: userBId ?? null,
+          winnerSide: mappedWinner,
+          totalVotes,
+          isSandbox: false,
+        });
+      } catch (err) {
+        console.error(JSON.stringify({ event: "settle_engagement4_error", matchId: match.id, error: err instanceof Error ? err.message : String(err) }));
+      }
     }
   }
 

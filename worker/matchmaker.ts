@@ -202,6 +202,19 @@ export async function launchMatchFromTracks(
 
     await recordQuestProgress(env, trkA.user_id, "join_queue", 1);
     await recordQuestProgress(env, trkB.user_id, "join_queue", 1);
+
+    try {
+      const { notifyFollowersOfDuel } = await import("./social");
+      await notifyFollowersOfDuel(env, {
+        matchId,
+        userAId: trkA.user_id,
+        userBId: trkB.user_id,
+        isBlind,
+        title: isBlind ? "Имена и обложки откроются после финала." : `${trkA.artist_name} vs ${trkB.artist_name}`,
+      });
+    } catch (err) {
+      console.error(JSON.stringify({ event: "follower_notify_error", matchId, error: err instanceof Error ? err.message : String(err) }));
+    }
   }
 
   return { ok: true, matchId, eventId, votingClosesAt };
@@ -294,17 +307,13 @@ export async function runMatchmakingSweep(
   ).all<{ user_a_id: string; user_b_id: string }>();
   const recentPairs = new Set(recentRows.results.map((r) => [r.user_a_id, r.user_b_id].sort().join(":")));
 
-  // Load blocked user pairs (best effort)
+  // A failed block lookup must never allow a blocked pair to be matched.
   const blockedPairs = new Set<string>();
-  try {
-    const blocks = await env.DB.prepare(
-      "SELECT reporter_user_id, target_user_id FROM user_blocks_reports WHERE kind = 'block'"
-    ).all<{ reporter_user_id: string; target_user_id: string }>();
-    for (const b of blocks.results) {
-      blockedPairs.add([b.reporter_user_id, b.target_user_id].sort().join(":"));
-    }
-  } catch {
-    // Table optional
+  const blocks = await env.DB.prepare(
+    "SELECT actor_user_id, target_user_id FROM user_blocks_reports WHERE kind = 'block'"
+  ).all<{ actor_user_id: string; target_user_id: string }>();
+  for (const b of blocks.results) {
+    blockedPairs.add([b.actor_user_id, b.target_user_id].sort().join(":"));
   }
 
   const enforceGenreFilter = opts?.enforceGenreFilter ?? !eng.freeGenreDefault;
@@ -568,6 +577,18 @@ export async function acceptFriendChallenge(
     .first<{ id: string }>();
   if (!oppTrack) return { ok: false, status: 404, error: "track_not_found" };
 
+  const now = nowUtcIso();
+  const claim = await env.DB.prepare(
+    `UPDATE friend_challenges
+     SET status = 'accepted', opponent_user_id = ?, opponent_track_id = ?, updated_at = ?
+     WHERE id = ? AND status = 'open'`
+  )
+    .bind(opponentUserId, oppTrack.id, now, ch.id)
+    .run();
+  if (!claim.meta?.changes) {
+    return { ok: false, status: 409, error: "challenge_already_used" };
+  }
+
   const launch = await launchMatchFromTracks(env, {
     trackAId: ch.challenger_track_id,
     trackBId: oppTrack.id,
@@ -577,15 +598,23 @@ export async function acceptFriendChallenge(
     roundLabel: "FRIEND BATTLE",
     baseUrl,
   });
-  if (!launch.ok) return { ok: false, status: 400, error: launch.error };
+  if (!launch.ok) {
+    await env.DB.prepare(
+      `UPDATE friend_challenges
+       SET status = 'open', opponent_user_id = NULL, opponent_track_id = NULL, updated_at = ?
+       WHERE id = ? AND status = 'accepted' AND match_id IS NULL`
+    )
+      .bind(nowUtcIso(), ch.id)
+      .run();
+    return { ok: false, status: 400, error: launch.error };
+  }
 
-  const now = nowUtcIso();
   await env.DB.prepare(
     `UPDATE friend_challenges
-     SET status = 'accepted', opponent_user_id = ?, opponent_track_id = ?, match_id = ?, updated_at = ?
+     SET match_id = ?, updated_at = ?
      WHERE id = ?`
   )
-    .bind(opponentUserId, oppTrack.id, launch.matchId, now, ch.id)
+    .bind(launch.matchId, nowUtcIso(), ch.id)
     .run();
 
   return { ok: true, matchId: launch.matchId };

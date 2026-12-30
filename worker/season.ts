@@ -56,9 +56,33 @@ export async function publishGenesisSeason(
     return { ok: false, error: "seasons_disabled", message: "Сначала включите флаг сезонов в Центре управления 4.0" };
   }
 
+  const target = await env.DB.prepare(
+    "SELECT id, starts_at, ends_at FROM seasons WHERE id = ?"
+  )
+    .bind(GENESIS_BOUNDS_UTC.id)
+    .first<{ id: string; starts_at: string; ends_at: string }>();
+  const startMs = Date.parse(target?.starts_at || GENESIS_BOUNDS_UTC.startsAt);
+  const endMs = Date.parse(target?.ends_at || GENESIS_BOUNDS_UTC.endsAt);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+    return { ok: false, error: "invalid_season_dates", message: "Некорректные даты сезона GENESIS" };
+  }
+
+  const otherActive = await env.DB.prepare(
+    "SELECT id, title FROM seasons WHERE id != ? AND status = 'active' LIMIT 1"
+  )
+    .bind(GENESIS_BOUNDS_UTC.id)
+    .first<{ id: string; title: string }>();
+  if (otherActive && !endPreviousSeason) {
+    return {
+      ok: false,
+      error: "active_season_conflict",
+      message: `Уже активен сезон «${otherActive.title}». Нельзя иметь два активных сезона одновременно — явно подтвердите завершение текущего.`,
+    };
+  }
+
   const now = nowUtcIso();
   const stmts: D1PreparedStatement[] = [];
-  if (endPreviousSeason) {
+  if (otherActive && endPreviousSeason) {
     stmts.push(
       env.DB.prepare("UPDATE seasons SET status = 'ended', updated_at = ? WHERE id != ? AND status = 'active'").bind(now, GENESIS_BOUNDS_UTC.id)
     );
@@ -206,7 +230,8 @@ export async function getLeaderboard4(
     const r = await env.DB.prepare(
       `SELECT u.id, u.display_name, u.username, u.avatar_url, COALESCE(u.mmr, 1000) AS mmr, COUNT(v.id) AS score
        FROM users u
-       JOIN match_votes v ON v.user_id = u.id
+       JOIN match_votes v ON v.telegram_id = u.telegram_id AND v.voter_kind = 'audience'
+       JOIN matches m ON m.id = v.match_id AND m.is_sandbox = 0
        WHERE u.id NOT LIKE 'sys_%' AND COALESCE(u.is_sandbox, 0) = 0
        GROUP BY u.id
        ORDER BY score DESC
