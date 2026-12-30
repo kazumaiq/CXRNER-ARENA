@@ -90,8 +90,9 @@ export function UserProfilePage() {
     void apiFetch<PublicUserResp>(path, { signal: request.signal }).then(result => {
       if (!result?.profile?.id || !Array.isArray(result.recentMatches)) throw Error("Профиль временно недоступен");
       if (current) setData(result);
-    }).catch(err => {
-      if (current) setFailure(err.status === 404 ? "Артист не найден" : "Не удалось загрузить профиль");
+    }).catch((err: unknown) => {
+      const status = (err && typeof err === "object" && "status" in err) ? (err as { status?: number }).status : undefined;
+      if (current) setFailure(status === 404 ? "Артист не найден" : "Не удалось загрузить профиль");
     });
     void apiFetch<PublicExtras>(path + "/public-extras", { signal: request.signal }).then(result => {
       if (current && Array.isArray(result?.publicDemos)) setExtras(result);
@@ -107,12 +108,16 @@ export function UserProfilePage() {
   const toggleFollow = async () => {
     if (!me || !extras) return;
     triggerHaptic("light");
-    const res = await apiFetch<{ ok: true; following: boolean }>(`/api/follow/${userId}`, { method: "POST" });
-    setExtras({
-      ...extras,
-      isFollowing: res.following,
-      followersCount: extras.followersCount + (res.following ? 1 : -1),
-    });
+    try {
+      const res = await apiFetch<{ ok: true; following: boolean }>(`/api/follow/${encodeURIComponent(userId)}`, { method: "POST" });
+      setExtras({
+        ...extras,
+        isFollowing: res.following,
+        followersCount: Math.max(0, extras.followersCount + (res.following ? 1 : -1)),
+      });
+    } catch {
+      triggerHaptic("error");
+    }
   };
 
   const togglePlay = (id: string, url: string) => {

@@ -715,5 +715,8 @@ export async function ensureSchema(db: D1Database): Promise<void> {
     await db.batch(V3_CATALOG_SEED.slice(8).map((sql) => db.prepare(sql)));
   }
 
+  const { ensureEngagement4Schema } = await import("./schema-4");
+  await ensureEngagement4Schema(db);
+
   schemaReady = true;
 }

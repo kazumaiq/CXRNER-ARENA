@@ -5,6 +5,7 @@ import type { ArtistTrackDTO, GameMode, VotingDurationHours } from "../../shared
 import { apiFetch } from "../lib/api";
 import { useApp } from "../lib/appContext";
 import { DemoEditor, DemoPicker, playable } from "./DemoEditor";
+import { Queue4 } from "./Queue4";
 import { shareTelegramUrl, triggerHaptic } from "../lib/telegram";
 import { IconCheck, IconClose, IconCopy, IconShare, IconSwords } from "./Icons";
 
@@ -45,7 +46,7 @@ export function MatchmakingModal({
   const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [radarState, setRadarState] = useState<{ status: "searching" | "friend_link"; message: string; shareUrl?: string; queuePos?: number } | null>(null);
+  const [radarState, setRadarState] = useState<{ status: "searching" | "friend_link"; message: string; shareUrl?: string; queueId?: string; queuePos?: number } | null>(null);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -59,14 +60,32 @@ export function MatchmakingModal({
     if (!user?.id) return;
     let active = true;
     setLoadingTracks(true);
-    void apiFetch<{ tracks: ArtistTrackDTO[] }>("/api/tracks")
-      .then(({ tracks }) => {
+    void Promise.all([
+      apiFetch<{ tracks: ArtistTrackDTO[] }>("/api/tracks"),
+      targetUserId
+        ? Promise.resolve({ entries: [] as Array<{ id: string; gameMode: string; status: string; uniqueParticipants?: number }> })
+        : apiFetch<{ entries: Array<{ id: string; gameMode: string; status: string; uniqueParticipants?: number }> }>("/api/matchmaking/status").catch(() => ({ entries: [] })),
+    ])
+      .then(([{ tracks }, statusRes]) => {
         if (!active) return;
         setTracks(tracks);
         const selected = tracks.find(t => playable(t) && (!initialTrackId || t.id === initialTrackId));
         if (selected) setSelectedTrackId(selected.id);
         else if (initialTrackId) setError("Эта демка недоступна. Выбери другую.");
         if (!tracks.length) setShowUpload(true);
+
+        // Restore ONLY an active searching/matching entry in the same mode (never reopen finished matches)
+        const searching = statusRes.entries.find(
+          (e) => (e.status === "searching" || e.status === "matching") && e.gameMode === initialMode
+        );
+        if (searching && !targetUserId) {
+          setRadarState({
+            status: "searching",
+            queueId: searching.id,
+            queuePos: searching.uniqueParticipants ?? 1,
+            message: "Поиск активен. Как только появится соперник — откроем дуэль.",
+          });
+        }
       })
       .catch(() => { if (active) setError("Не удалось загрузить список демок. Открой окно ещё раз."); })
       .finally(() => { if (active) setLoadingTracks(false); });
@@ -106,7 +125,14 @@ export function MatchmakingModal({
         });
         triggerHaptic("success");
       } else {
-        const res = await apiFetch<{ ok: true; status: "searching" | "matched"; matchId: string | null; queuePosition?: number }>("/api/matchmaking/join", {
+        const res = await apiFetch<{
+          ok: true;
+          status: "searching" | "matched";
+          queueId?: string;
+          matchId: string | null;
+          queuePosition?: number;
+          uniqueParticipants?: number;
+        }>("/api/matchmaking/join", {
           method: "POST",
           body: JSON.stringify({
             trackId: selectedTrackId,
@@ -127,8 +153,9 @@ export function MatchmakingModal({
         } else {
           setRadarState({
             status: "searching",
-            queuePos: res.queuePosition ?? 1,
-            message: "Ты в очереди поиска! Как только появится равный соперник — бот @cxrner_arenabot сразу пришлёт уведомление.",
+            queueId: res.queueId,
+            queuePos: res.uniqueParticipants ?? res.queuePosition ?? 1,
+            message: "Поиск активен в фоне. Как только появится соперник — бот @cxrner_arenabot пришлёт уведомление.",
           });
         }
       }
@@ -179,6 +206,28 @@ export function MatchmakingModal({
             </div>
 
             {radarState ? (
+              radarState.status === "searching" && radarState.queueId ? (
+                <Queue4
+                  queueId={radarState.queueId}
+                  initialParticipants={radarState.queuePos ?? 1}
+                  onMatched={(matchId) => {
+                    triggerCelebration({
+                      kind: "reward",
+                      badge: "MATCH FOUND",
+                      title: "Соперник найден!",
+                      subtitle: "Переходим на экран баттла",
+                    });
+                    onClose();
+                    navigate(`/match/${matchId}`);
+                  }}
+                  onCancelled={() => setRadarState(null)}
+                  onSwitchToFriendBattle={() => {
+                    setMode("friend_battle");
+                    setRadarState(null);
+                  }}
+                  onBackground={onClose}
+                />
+              ) : (
               <div style={{ textAlign: "center", padding: "18px 8px" }}>
                 <motion.div
                   animate={{ scale: [1, 1.08, 1], opacity: [0.85, 1, 0.85] }}
@@ -242,6 +291,7 @@ export function MatchmakingModal({
                   Готово
                 </button>
               </div>
+              )
             ) : (
               <div className="col" style={{ gap: 14 }}>
                 {/* Mode selector */}

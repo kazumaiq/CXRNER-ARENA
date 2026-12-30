@@ -5,6 +5,8 @@ import type { Hono } from "hono";
 import { z } from "zod";
 import { awardXpAndCoins, checkRateLimit, isHostOrAdmin } from "./auth";
 import { newId, sha256Hex } from "./crypto";
+import { getEngagementSettings, recordEngagementEvent } from "./engagement";
+import { getMatchmakingStage } from "./rules";
 import {
   acceptFriendChallenge,
   autoLaunchKingDefenseIfIdle,
@@ -467,63 +469,124 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
 
     const ipHash = await getIpHash(c.req.raw, c.env);
     await activateReferralIfEligible(c.env, user.id, ipHash);
+    if (!existing) {
+      await recordEngagementEvent(c.env, {
+        userId: user.id,
+        eventType: "queue_join",
+        mode: parsed.data.gameMode,
+        meta: { trackId: trk.id, genre: trk.genre },
+      });
+    }
 
     const baseUrl = getBaseUrl(c.req.url, c.env);
+    let sweepWaitingReasons: Record<string, number> = {};
     if (parsed.data.gameMode === "king_of_arena") {
       await autoLaunchKingDefenseIfIdle(c.env, baseUrl);
     } else {
-      await runMatchmakingSweep(c.env, { baseUrl });
+      const sweep = await runMatchmakingSweep(c.env, { baseUrl });
+      sweepWaitingReasons = sweep.waitingReasons;
     }
 
-    const fresh = await c.env.DB.prepare("SELECT status, matched_match_id FROM matchmaking_queue WHERE id = ?")
+    const fresh = await c.env.DB.prepare("SELECT status, matched_match_id, joined_at FROM matchmaking_queue WHERE id = ?")
       .bind(queueId)
-      .first<{ status: string; matched_match_id: string | null }>();
+      .first<{ status: string; matched_match_id: string | null; joined_at: string }>();
 
     if (fresh?.status === "matched" && fresh.matched_match_id) {
       return c.json({ ok: true, status: "matched", queueId, matchId: fresh.matched_match_id });
     }
 
     const posRow = await c.env.DB.prepare(
-      "SELECT COUNT(*) AS c FROM matchmaking_queue WHERE game_mode = ? AND status = 'searching' AND is_sandbox = 0"
+      "SELECT COUNT(DISTINCT user_id) AS c FROM matchmaking_queue WHERE game_mode = ? AND status IN ('searching','matching') AND is_sandbox = 0"
     )
       .bind(parsed.data.gameMode)
       .first<{ c: number }>();
+
+    const eng = await getEngagementSettings(c.env);
+    const waitSec = fresh?.joined_at ? Math.max(0, Math.round((Date.now() - Date.parse(fresh.joined_at)) / 1000)) : 0;
+    const stage = getMatchmakingStage(waitSec, eng);
+    const uniqueParticipants = Math.max(1, Number(posRow?.c ?? 1));
 
     return c.json({
       ok: true,
       status: "searching",
       queueId,
       matchId: null,
-      queuePosition: posRow?.c ?? 1,
+      queuePosition: uniqueParticipants,
+      uniqueParticipants,
+      includesSelf: true,
+      waitSec,
+      stage,
+      freeGenre: eng.freeGenreDefault,
+      waitingReasons: sweepWaitingReasons,
     });
   });
 
   app.get("/api/matchmaking/status", async (c) => {
     const user = c.get("user");
     if (!user) return c.json({ entries: [] });
-    const rows = await c.env.DB.prepare(
-      `SELECT q.*, t.title AS track_title
-       FROM matchmaking_queue q
-       LEFT JOIN artist_tracks t ON t.id = q.track_id
-       WHERE q.user_id = ? AND q.status IN ('searching','matched')
-       ORDER BY q.joined_at DESC LIMIT 10`
-    )
-      .bind(user.id)
-      .all<Record<string, unknown>>();
+    const queueIdFilter = c.req.query("queueId") || null;
+    const eng = await getEngagementSettings(c.env);
+
+    const rows = queueIdFilter
+      ? await c.env.DB.prepare(
+          `SELECT q.*, t.title AS track_title, m.status AS match_status
+           FROM matchmaking_queue q
+           LEFT JOIN artist_tracks t ON t.id = q.track_id
+           LEFT JOIN matches m ON m.id = q.matched_match_id
+           WHERE q.user_id = ? AND q.id = ?
+           LIMIT 1`
+        )
+          .bind(user.id, queueIdFilter)
+          .all<Record<string, unknown>>()
+      : await c.env.DB.prepare(
+          `SELECT q.*, t.title AS track_title, m.status AS match_status
+           FROM matchmaking_queue q
+           LEFT JOIN artist_tracks t ON t.id = q.track_id
+           LEFT JOIN matches m ON m.id = q.matched_match_id
+           WHERE q.user_id = ? AND q.status IN ('searching','matching','matched')
+           ORDER BY q.joined_at DESC LIMIT 10`
+        )
+          .bind(user.id)
+          .all<Record<string, unknown>>();
+
+    const modeCountsRows = await c.env.DB.prepare(
+      "SELECT game_mode, COUNT(DISTINCT user_id) AS c FROM matchmaking_queue WHERE status IN ('searching','matching') AND is_sandbox = 0 GROUP BY game_mode"
+    ).all<{ game_mode: string; c: number }>();
+    const modeCounts = new Map(modeCountsRows.results.map((r) => [r.game_mode, Number(r.c)]));
+    const nowMs = Date.now();
+
     return c.json({
-      entries: rows.results.map((r) => ({
-        id: String(r.id),
-        userId: String(r.user_id),
-        trackId: String(r.track_id),
-        trackTitle: String(r.track_title || ""),
-        gameMode: String(r.game_mode) as GameMode,
-        genre: String(r.genre || ""),
-        durationHours: Number(r.duration_hours || 24),
-        mmrSnapshot: Number(r.mmr_snapshot || 1000),
-        status: String(r.status),
-        matchedMatchId: r.matched_match_id ? String(r.matched_match_id) : null,
-        joinedAt: String(r.joined_at),
-      })),
+      entries: rows.results.map((r) => {
+        const gameMode = String(r.game_mode) as GameMode;
+        const joinedAt = String(r.joined_at);
+        const waitSec = Math.max(0, Math.round((nowMs - Date.parse(joinedAt)) / 1000));
+        const matchStatus = r.match_status ? String(r.match_status) : null;
+        const activeMatch = Boolean(
+          r.status === "matched" &&
+          r.matched_match_id &&
+          matchStatus &&
+          !["finished", "published", "cancelled"].includes(matchStatus)
+        );
+        return {
+          id: String(r.id),
+          userId: String(r.user_id),
+          trackId: String(r.track_id),
+          trackTitle: String(r.track_title || ""),
+          gameMode,
+          genre: String(r.genre || ""),
+          durationHours: Number(r.duration_hours || 24),
+          mmrSnapshot: Number(r.mmr_snapshot || 1000),
+          status: String(r.status),
+          matchedMatchId: r.matched_match_id ? String(r.matched_match_id) : null,
+          matchStatus,
+          activeMatch,
+          uniqueParticipants: modeCounts.get(gameMode) ?? 0,
+          includesSelf: r.status === "searching" || r.status === "matching",
+          waitSec,
+          stage: getMatchmakingStage(waitSec, eng),
+          joinedAt,
+        };
+      }),
     });
   });
 
@@ -532,15 +595,26 @@ export function registerV3Routes(app: Hono<AppEnv>): void {
     if (!user) return c.json({ error: "unauthorized" }, 401);
     const parsed = z.object({ queueId: z.string().optional() }).safeParse(await c.req.json().catch(() => ({})));
     const qid = parsed.success ? parsed.data.queueId : undefined;
+    const now = nowUtcIso();
+    let cancelledMode: string | null = null;
     if (qid) {
-      await c.env.DB.prepare("UPDATE matchmaking_queue SET status = 'cancelled', updated_at = ? WHERE id = ? AND user_id = ? AND status = 'searching'")
-        .bind(nowUtcIso(), qid, user.id)
+      const existing = await c.env.DB.prepare("SELECT game_mode FROM matchmaking_queue WHERE id = ? AND user_id = ?")
+        .bind(qid, user.id)
+        .first<{ game_mode: string }>();
+      cancelledMode = existing?.game_mode ?? null;
+      await c.env.DB.prepare("UPDATE matchmaking_queue SET status = 'cancelled', updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('searching','matching')")
+        .bind(now, qid, user.id)
         .run();
     } else {
-      await c.env.DB.prepare("UPDATE matchmaking_queue SET status = 'cancelled', updated_at = ? WHERE user_id = ? AND status = 'searching'")
-        .bind(nowUtcIso(), user.id)
+      await c.env.DB.prepare("UPDATE matchmaking_queue SET status = 'cancelled', updated_at = ? WHERE user_id = ? AND status IN ('searching','matching')")
+        .bind(now, user.id)
         .run();
     }
+    await recordEngagementEvent(c.env, {
+      userId: user.id,
+      eventType: "queue_cancel",
+      mode: cancelledMode,
+    });
     return c.json({ ok: true });
   });
 

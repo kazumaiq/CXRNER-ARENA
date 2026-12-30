@@ -1,8 +1,10 @@
 import { GAME_MODE_LABELS, type GameMode } from "../shared/types";
 import { newId, randomToken } from "./crypto";
+import { getEngagementSettings, incrementQueueStat, recordEngagementEvent } from "./engagement";
 import { dispatchGameNotification, recordActivity } from "./notifications";
 import { generatePoster } from "./posters";
 import { getActiveSeason, getGameSettings, grantAchievement, recordQuestProgress } from "./progression";
+import { evaluatePairRules } from "./rules";
 import { addSecondsIso, formatVotingDuration, nowUtcIso } from "./time";
 
 export interface QueueRow {
@@ -32,45 +34,27 @@ const MODE_ANCHOR_EVENT: Record<GameMode, string> = {
 
 /**
  * Computes compatibility score between two matchmaking queue entries.
- * Higher score = better pair. Returns null if forbidden (same user, different mode/sandbox).
+ * Uses 15/30/60s dynamic stages (free genre by default).
  */
 export function scoreQueuePair(
   a: QueueRow,
   b: QueueRow,
   maxInitialMmrGap: number,
   recentOpponentPairs: Set<string>,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  opts?: { enforceGenreFilter?: boolean; blockedPairs?: Set<string>; mmrExpandSec?: number; genreRelaxSec?: number; openMatchSec?: number }
 ): number | null {
-  if (a.user_id === b.user_id) return null;
-  if (a.game_mode !== b.game_mode) return null;
-  if (a.is_sandbox !== b.is_sandbox) return null;
-
-  const waitAMin = Math.max(0, (nowMs - Date.parse(a.joined_at)) / 60000);
-  const waitBMin = Math.max(0, (nowMs - Date.parse(b.joined_at)) / 60000);
-  const maxWait = Math.max(waitAMin, waitBMin);
-
-  // Expand acceptable MMR window as players wait longer
-  const allowedGap = maxInitialMmrGap + Math.min(800, maxWait * 40);
-  const mmrGap = Math.abs((a.mmr_snapshot ?? 1000) - (b.mmr_snapshot ?? 1000));
-  if (a.game_mode === "ranked_battle" && mmrGap > allowedGap) {
-    return null;
-  }
-
-  let score = 1000;
-  // Genre bonus
-  if ((a.genre || "").toLowerCase() === (b.genre || "").toLowerCase()) score += 220;
-  // MMR closeness bonus
-  score += Math.max(0, 300 - mmrGap * 0.6);
-  // XP closeness bonus
-  const xpGap = Math.abs((a.xp_snapshot ?? 0) - (b.xp_snapshot ?? 0));
-  score += Math.max(0, 120 - xpGap * 0.08);
-  // Wait time urgency bonus
-  score += Math.min(250, (waitAMin + waitBMin) * 4);
-  // Avoid immediate rematches if other players exist
-  const pairKey = [a.user_id, b.user_id].sort().join(":");
-  if (recentOpponentPairs.has(pairKey)) score -= 450;
-
-  return score;
+  const res = evaluatePairRules(a, b, {
+    maxInitialMmrGap,
+    recentOpponentPairs,
+    blockedPairs: opts?.blockedPairs,
+    enforceGenreFilter: opts?.enforceGenreFilter ?? false,
+    nowMs,
+    mmrExpandSec: opts?.mmrExpandSec,
+    genreRelaxSec: opts?.genreRelaxSec,
+    openMatchSec: opts?.openMatchSec,
+  });
+  return res.allowed ? res.score : null;
 }
 
 export async function launchMatchFromTracks(
@@ -225,50 +209,170 @@ export async function launchMatchFromTracks(
 
 /**
  * Matches compatible artists currently searching in matchmaking_queue.
+ * - Pre-filters invalid tracks so stale entries never block valid pairs behind them.
+ * - Atomically claims both rows (status='matching') before launching, rolling back on failure.
+ * - Never adds rows to `used` before launch succeeds (if B fails, A remains eligible for C).
+ * - Uses 15/30/60s dynamic expansion rules with free genre by default.
  */
-export async function runMatchmakingSweep(env: Env, opts?: { sandboxOnly?: boolean; baseUrl?: string }): Promise<{ matchedCount: number; matchIds: string[] }> {
+export async function runMatchmakingSweep(
+  env: Env,
+  opts?: { sandboxOnly?: boolean; baseUrl?: string; nowMs?: number; enforceGenreFilter?: boolean }
+): Promise<{
+  matchedCount: number;
+  matchIds: string[];
+  waitingReasons: Record<string, number>;
+  rejectReasons: Record<string, number>;
+}> {
   const settings = await getGameSettings(env);
+  const eng = await getEngagementSettings(env);
+  const waitingReasons: Record<string, number> = {};
+  const rejectReasons: Record<string, number> = {};
+  const bumpWait = (code: string) => { waitingReasons[code] = (waitingReasons[code] ?? 0) + 1; };
+  const bumpReject = (code: string) => { rejectReasons[code] = (rejectReasons[code] ?? 0) + 1; };
+
   if (settings.competitionsPaused || !settings.autoMatchmakingEnabled) {
-    return { matchedCount: 0, matchIds: [] };
+    bumpWait(settings.competitionsPaused ? "competitions_paused" : "matchmaking_disabled");
+    return { matchedCount: 0, matchIds: [], waitingReasons, rejectReasons };
   }
 
-  const sandboxClause = opts?.sandboxOnly ? "AND is_sandbox = 1" : "";
-  const qRows = await env.DB.prepare(
-    `SELECT * FROM matchmaking_queue WHERE status = 'searching' ${sandboxClause} ORDER BY joined_at ASC LIMIT 64`
-  ).all<QueueRow>();
-  const entries = qRows.results;
-  if (entries.length < 2) return { matchedCount: 0, matchIds: [] };
+  const nowMs = opts?.nowMs ?? Date.now();
+  const now = new Date(nowMs).toISOString();
 
-  // Recent opponent pairs (last 7 days) to discourage repeat matches
+  // Recover any stale 'matching' claims older than 2 minutes (crash safety)
+  try {
+    const staleBefore = new Date(nowMs - 2 * 60 * 1000).toISOString();
+    await env.DB.prepare(
+      "UPDATE matchmaking_queue SET status = 'searching', updated_at = ? WHERE status = 'matching' AND updated_at < ?"
+    )
+      .bind(now, staleBefore)
+      .run();
+  } catch {
+    // Non-fatal
+  }
+
+  const sandboxClause = opts?.sandboxOnly ? "AND q.is_sandbox = 1" : "";
+  const qRows = await env.DB.prepare(
+    `SELECT q.*, t.preview_key AS _preview_key, t.clean_status AS _clean_status, t.moderation_status AS _mod_status
+     FROM matchmaking_queue q
+     LEFT JOIN artist_tracks t ON t.id = q.track_id
+     WHERE q.status = 'searching' ${sandboxClause}
+     ORDER BY q.joined_at ASC
+     LIMIT 250`
+  ).all<QueueRow & { _preview_key?: string | null; _clean_status?: string | null; _mod_status?: string | null }>();
+
+  const rawEntries = qRows.results;
+  if (rawEntries.length === 0) {
+    return { matchedCount: 0, matchIds: [], waitingReasons, rejectReasons };
+  }
+
+  // Filter out invalid non-sandbox tracks so they never block valid artists
+  const entries: QueueRow[] = [];
+  for (const row of rawEntries) {
+    const trackReady = row.is_sandbox === 1 || (row._preview_key && row._clean_status === "clean" && row._mod_status === "approved");
+    if (!trackReady) {
+      bumpReject("track_not_ready");
+      await incrementQueueStat(env, row.game_mode, "track_not_ready");
+      await env.DB.prepare(
+        "UPDATE matchmaking_queue SET status = 'expired', updated_at = ? WHERE id = ? AND status = 'searching'"
+      )
+        .bind(now, row.id)
+        .run()
+        .catch(() => undefined);
+      continue;
+    }
+    entries.push(row);
+  }
+
+  if (entries.length < 2) {
+    if (entries.length === 1) {
+      bumpWait("only_one_in_queue");
+      await incrementQueueStat(env, entries[0]!.game_mode, "only_one_in_queue");
+    }
+    return { matchedCount: 0, matchIds: [], waitingReasons, rejectReasons };
+  }
+
   const recentRows = await env.DB.prepare(
-    `SELECT user_a_id, user_b_id FROM matches WHERE is_auto = 1 AND user_a_id IS NOT NULL AND user_b_id IS NOT NULL ORDER BY created_at DESC LIMIT 100`
+    `SELECT user_a_id, user_b_id FROM matches WHERE is_auto = 1 AND user_a_id IS NOT NULL AND user_b_id IS NOT NULL ORDER BY created_at DESC LIMIT 120`
   ).all<{ user_a_id: string; user_b_id: string }>();
   const recentPairs = new Set(recentRows.results.map((r) => [r.user_a_id, r.user_b_id].sort().join(":")));
 
-  const used = new Set<string>();
+  // Load blocked user pairs (best effort)
+  const blockedPairs = new Set<string>();
+  try {
+    const blocks = await env.DB.prepare(
+      "SELECT reporter_user_id, target_user_id FROM user_blocks_reports WHERE kind = 'block'"
+    ).all<{ reporter_user_id: string; target_user_id: string }>();
+    for (const b of blocks.results) {
+      blockedPairs.add([b.reporter_user_id, b.target_user_id].sort().join(":"));
+    }
+  } catch {
+    // Table optional
+  }
+
+  const enforceGenreFilter = opts?.enforceGenreFilter ?? !eng.freeGenreDefault;
+  const matchedIds = new Set<string>();
+  const failedIds = new Set<string>();
   const matchIds: string[] = [];
-  const now = nowUtcIso();
 
   for (let i = 0; i < entries.length; i++) {
     const a = entries[i]!;
-    if (used.has(a.id)) continue;
+    if (matchedIds.has(a.id) || failedIds.has(a.id)) continue;
 
-    let bestIdx = -1;
-    let bestScore = -Infinity;
+    // Collect candidates ranked by score
+    const candidates: Array<{ idx: number; score: number }> = [];
     for (let j = i + 1; j < entries.length; j++) {
       const b = entries[j]!;
-      if (used.has(b.id)) continue;
-      const sc = scoreQueuePair(a, b, settings.maxInitialMmrGap, recentPairs);
-      if (sc !== null && sc > bestScore) {
-        bestScore = sc;
-        bestIdx = j;
+      if (matchedIds.has(b.id) || failedIds.has(b.id)) continue;
+      const evalRes = evaluatePairRules(a, b, {
+        maxInitialMmrGap: settings.maxInitialMmrGap,
+        recentOpponentPairs: recentPairs,
+        blockedPairs,
+        enforceGenreFilter,
+        nowMs,
+        mmrExpandSec: eng.mmrExpandSec,
+        genreRelaxSec: eng.genreRelaxSec,
+        openMatchSec: eng.openMatchSec,
+      });
+      if (evalRes.allowed) {
+        candidates.push({ idx: j, score: evalRes.score });
+      } else if (evalRes.reason !== "mode_mismatch" && evalRes.reason !== "sandbox_mismatch") {
+        bumpReject(evalRes.reason);
       }
     }
 
-    if (bestIdx >= 0) {
-      const b = entries[bestIdx]!;
-      used.add(a.id);
-      used.add(b.id);
+    candidates.sort((x, y) => y.score - x.score);
+    let paired = false;
+
+    for (const cand of candidates) {
+      const b = entries[cand.idx]!;
+      if (matchedIds.has(b.id) || failedIds.has(b.id)) continue;
+
+      // Atomically claim A then B
+      const claimA = await env.DB.prepare(
+        "UPDATE matchmaking_queue SET status = 'matching', updated_at = ? WHERE id = ? AND status = 'searching'"
+      )
+        .bind(now, a.id)
+        .run();
+      if (!claimA.meta?.changes) {
+        matchedIds.add(a.id);
+        break;
+      }
+
+      const claimB = await env.DB.prepare(
+        "UPDATE matchmaking_queue SET status = 'matching', updated_at = ? WHERE id = ? AND status = 'searching'"
+      )
+        .bind(now, b.id)
+        .run();
+      if (!claimB.meta?.changes) {
+        // Release A and try next candidate
+        await env.DB.prepare(
+          "UPDATE matchmaking_queue SET status = 'searching', updated_at = ? WHERE id = ? AND status = 'matching'"
+        )
+          .bind(now, a.id)
+          .run();
+        matchedIds.add(b.id);
+        continue;
+      }
 
       const durationHours = Math.min(a.duration_hours || 24, b.duration_hours || 24);
       const launch = await launchMatchFromTracks(env, {
@@ -282,20 +386,48 @@ export async function runMatchmakingSweep(env: Env, opts?: { sandboxOnly?: boole
       });
 
       if (launch.ok) {
-        matchIds.push(launch.matchId);
         await env.DB.batch([
           env.DB.prepare(
-            `UPDATE matchmaking_queue SET status = 'matched', matched_match_id = ?, matched_at = ?, updated_at = ? WHERE id = ?`
+            "UPDATE matchmaking_queue SET status = 'matched', matched_match_id = ?, matched_at = ?, updated_at = ? WHERE id = ?"
           ).bind(launch.matchId, now, now, a.id),
           env.DB.prepare(
-            `UPDATE matchmaking_queue SET status = 'matched', matched_match_id = ?, matched_at = ?, updated_at = ? WHERE id = ?`
+            "UPDATE matchmaking_queue SET status = 'matched', matched_match_id = ?, matched_at = ?, updated_at = ? WHERE id = ?"
           ).bind(launch.matchId, now, now, b.id),
         ]);
+        matchedIds.add(a.id);
+        matchedIds.add(b.id);
+        matchIds.push(launch.matchId);
+        paired = true;
+
+        if (a.is_sandbox !== 1) {
+          const waitASec = Math.max(0, Math.round((nowMs - Date.parse(a.joined_at)) / 1000));
+          const waitBSec = Math.max(0, Math.round((nowMs - Date.parse(b.joined_at)) / 1000));
+          await Promise.all([
+            recordEngagementEvent(env, { userId: a.user_id, eventType: "match_found", matchId: launch.matchId, mode: a.game_mode, waitSec: waitASec }),
+            recordEngagementEvent(env, { userId: b.user_id, eventType: "match_found", matchId: launch.matchId, mode: b.game_mode, waitSec: waitBSec }),
+          ]);
+        }
+        break;
+      } else {
+        // Launch failed: roll both back to searching and skip the failing pair
+        bumpReject(launch.error);
+        await incrementQueueStat(env, a.game_mode, launch.error);
+        await env.DB.batch([
+          env.DB.prepare("UPDATE matchmaking_queue SET status = 'searching', updated_at = ? WHERE id = ? AND status = 'matching'").bind(now, a.id),
+          env.DB.prepare("UPDATE matchmaking_queue SET status = 'searching', updated_at = ? WHERE id = ? AND status = 'matching'").bind(now, b.id),
+        ]);
+        if (launch.error === "track_not_found" || launch.error === "track_not_ready") {
+          failedIds.add(b.id);
+        }
       }
+    }
+
+    if (!paired && !matchedIds.has(a.id)) {
+      bumpWait("no_compatible_opponent");
     }
   }
 
-  return { matchedCount: matchIds.length, matchIds };
+  return { matchedCount: matchIds.length, matchIds, waitingReasons, rejectReasons };
 }
 
 export async function createFriendChallenge(
