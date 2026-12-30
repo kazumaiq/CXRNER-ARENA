@@ -2463,6 +2463,7 @@ app.post("/api/live-studio/test-adapter/snapshot", async (c) => {
 // Game Experience Overhaul 3.0 Routes
 // ---------------------------------------------------------------------------
 registerV3Routes(app);
+registerV4Routes(app);
 
 // ---------------------------------------------------------------------------
 // Private R2 Media Proxy Routes
