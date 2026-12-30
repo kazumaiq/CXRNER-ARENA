@@ -283,7 +283,14 @@ export function registerV4Routes(app: Hono<any>): void {
     if (!parsed.success) return c.json({ error: "invalid_payload" }, 400);
     const targetId = c.req.param("userId");
     if (parsed.data.xp > 0 || parsed.data.coins > 0) {
-      await awardXpAndCoins(c.env, targetId, parsed.data.xp, parsed.data.coins, `admin_grant:${parsed.data.reason}`);
+      await awardXpAndCoins(
+        c.env,
+        targetId,
+        parsed.data.xp,
+        parsed.data.coins,
+        `admin_grant:${parsed.data.reason}`,
+        `admin_grant:${newId("gr")}`
+      );
     }
     if (parsed.data.title) {
       await c.env.DB.prepare("UPDATE users SET equipped_title = ?, updated_at = ? WHERE id = ?")

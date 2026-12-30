@@ -131,7 +131,7 @@ export async function notifyFollowersOfDuel(
     if (r.follower_id === input.userAId || r.follower_id === input.userBId) continue;
     await dispatchGameNotification(env, {
       userId: r.follower_id,
-      kind: "match_started",
+      kind: "battle_started",
       title: input.isBlind ? "Новая слепая дуэль" : "Новая дуэль у вашей подписки",
       body: input.title,
       actionUrl: `/match/${input.matchId}`,

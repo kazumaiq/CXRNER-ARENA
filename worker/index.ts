@@ -29,6 +29,7 @@ import {
 } from "./media";
 import { autoLaunchKingDefenseIfIdle, runMatchmakingSweep, sweepExpiredMatchesAndAlerts } from "./matchmaker";
 import { getIpHash, registerV3Routes } from "./routes-v3";
+import { registerV4Routes } from "./routes-4";
 import { DEV_ROLES, runDevSeed } from "./seed";
 import { ensureSchema } from "./schema";
 import {
