@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type { ActivityFeedDTO } from "../../shared/types";
 import { AppShell } from "../components/AppShell";
+import { Social4 } from "../components/Social4";
 import {
   IconCrown,
   IconFlame,
@@ -147,6 +148,7 @@ export function CommunityPage() {
   return (
     <AppShell title="Сообщество">
       <div className="col" style={{ gap: 14 }}>
+        <Social4 />
         {/* Tabs */}
         <div className="artist-tabs no-scrollbar">
           {(

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { AnimatedNumber } from "../components/AnimatedNumber";
 import { AppShell } from "../components/AppShell";
+import { Season4 } from "../components/Season4";
 import { IconCrown, IconSearch, IconTrophy } from "../components/Icons";
 import { SafeAvatar } from "../components/SafeAvatar";
 import { PodiumSkeleton } from "../components/Skeletons";
@@ -121,6 +122,7 @@ export function RankingPage() {
   return (
     <AppShell title="Рейтинг и сеть">
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        <Season4 />
         {/* Spring Segmented Tabs */}
         <div
           role="tablist"

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { AppShell } from "../components/AppShell";
+import { Control4 } from "../components/Control4";
 import {
   IconBroadcast,
   IconCheck,
@@ -134,13 +135,15 @@ export function AdminPage() {
   };
 
   return (
-    <AppShell title="Центр управления 3.0" showBack>
+    <AppShell title="Центр управления 4.0" showBack>
       <div className="col" style={{ gap: 14, paddingBottom: 20 }}>
         {toast && (
           <div className="pill pill--ok" style={{ width: "100%", justifyContent: "center", height: 34 }}>
             <IconCheck size={14} /> {toast}
           </div>
         )}
+
+        <Control4 />
 
         {/* 9 KPIs */}
         {dash && (

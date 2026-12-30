@@ -269,6 +269,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     document.body.classList.add(`gfx-${graphicsQuality}`);
   }, [graphicsQuality]);
 
+  // Record authenticated visit once per mount/user for 4.0 analytics
+  useEffect(() => {
+    if (!user?.id) return;
+    void apiFetch("/api/v4/visit", { method: "POST" }).catch(() => undefined);
+  }, [user?.id]);
+
   return (
     <AppContext.Provider
       value={{
