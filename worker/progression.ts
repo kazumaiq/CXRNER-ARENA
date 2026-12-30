@@ -456,8 +456,15 @@ export async function finalizeMatchProgression(
   let mmrDeltaB = 0;
   const rankUpUserIds: string[] = [];
 
+  // Never recompute an already committed Elo delta from the post-match balances.
+  const done = await env.DB.prepare(
+    `SELECT m.mmr_delta_a, m.mmr_delta_b FROM matches m JOIN engagement_match_ledger l ON m.id=l.match_id
+     WHERE m.id=? AND l.settled_at IS NOT NULL`
+  ).bind(match.id).first<{ mmr_delta_a: number | null; mmr_delta_b: number | null }>();
+  if (done) return { mmrDeltaA: done.mmr_delta_a ?? 0, mmrDeltaB: done.mmr_delta_b ?? 0, rankUpUserIds };
+
   const engSettings = await getEngagementSettings(env);
-  const votesRow = await env.DB.prepare("SELECT COUNT(*) AS c FROM match_votes WHERE match_id = ?")
+  const votesRow = await env.DB.prepare("SELECT COUNT(*) AS c FROM match_votes v JOIN matches m ON m.id=v.match_id AND m.voting_round=v.voting_round WHERE m.id = ?")
     .bind(match.id)
     .first<{ c: number }>();
   const totalVotes = Number(votesRow?.c ?? 0);
@@ -476,16 +483,16 @@ export async function finalizeMatchProgression(
   const mappedWinner: "a" | "b" | "draw" =
     winnerSide === "A" ? "a" : winnerSide === "B" ? "b" : "draw";
 
+  const settlement = {
+    matchId: match.id,
+    userAId: userAId ?? null,
+    userBId: userBId ?? null,
+    winnerSide: mappedWinner,
+    settings: engSettings,
+    eligibility,
+  };
   if (!eligibility.countStats) {
-    await settleMatchEngagement4(env, {
-      matchId: match.id,
-      gameMode: match.game_mode,
-      userAId: userAId ?? null,
-      userBId: userBId ?? null,
-      winnerSide: mappedWinner,
-      totalVotes,
-      isSandbox: false,
-    });
+    await settleMatchEngagement4(env, settlement, []);
     return { mmrDeltaA: 0, mmrDeltaB: 0, rankUpUserIds: [] };
   }
 
@@ -512,45 +519,51 @@ export async function finalizeMatchProgression(
         mmrDeltaB = 0;
       }
 
-      const applyPlayer = async (
-        u: { id: string; xp: number; mmr: number; peak_mmr: number; win_streak: number; best_streak: number; display_name: string },
+      const writes: D1PreparedStatement[] = [];
+      const stagePlayer = (
+        u: NonNullable<typeof uA>,
         outcome: "win" | "loss" | "draw",
         delta: number,
         trackId: string | null
       ) => {
-        const refKey = `mmr:${match.id}:${u.id}`;
-        const ledRes = await env.DB.prepare(
-          `INSERT OR IGNORE INTO mmr_ledger (id, user_id, match_id, delta, mmr_before, mmr_after, reason, ref_key, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-          .bind(
-            newId("mmr"),
-            u.id,
-            match.id,
-            delta,
-            u.mmr ?? 1000,
-            Math.max(400, (u.mmr ?? 1000) + delta),
-            outcome === "win" ? "Победа в баттле" : outcome === "draw" ? "Ничья в баттле" : "Участие в баттле",
-            refKey,
-            now
-          )
-          .run();
+        const won = outcome === "win";
+        const lost = outcome === "loss";
+        const streak = won ? u.win_streak + 1 : lost ? 0 : u.win_streak;
+        const xp = won ? 130 + Math.min(60, streak * 15) : lost ? 40 : 60;
+        const cx = won ? 85 + Math.min(50, streak * 10) : lost ? 20 : 40;
+        const reason = won ? "Победа в баттле CXRNER ARENA" : lost ? "Участие в баттле CXRNER ARENA" : "Ничья в баттле CXRNER ARENA";
+        const ref = `b${outcome === "loss" ? "loss" : outcome}:${match.id}:${u.id}`;
+        const nextMmr = Math.max(400, u.mmr + delta);
+        // The NOT NULL constraint aborts the entire batch on a stale rating/streak snapshot.
+        writes.push(
+          env.DB.prepare(
+            `INSERT INTO mmr_ledger (id,user_id,match_id,delta,mmr_before,mmr_after,reason,ref_key,created_at)
+             VALUES (?,?,?,?, (SELECT mmr FROM users WHERE id=? AND mmr=? AND win_streak=?), ?,?,?,?)`
+          ).bind(newId("mmr"), u.id, match.id, delta, u.id, u.mmr, u.win_streak, nextMmr, reason, `mmr:${match.id}:${u.id}`, now),
+          env.DB.prepare("INSERT INTO xp_ledger (id,user_id,delta,reason,ref_key,created_at) VALUES (?,?,?,?,?,?)")
+            .bind(newId("xp"), u.id, xp, reason, `xp:${ref}`, now),
+          env.DB.prepare("INSERT INTO coin_ledger (id,user_id,delta,reason,ref_key,created_at) VALUES (?,?,?,?,?,?)")
+            .bind(newId("coin"), u.id, cx, reason, `coin:${ref}`, now),
+          env.DB.prepare(
+            `UPDATE users SET wins=wins+?, losses=losses+?, draws=draws+?, win_streak=?, best_streak=MAX(best_streak,?),
+              mmr=?, peak_mmr=MAX(peak_mmr,?), xp=xp+?, coins=coins+?, updated_at=? WHERE id=?`
+          ).bind(Number(won), Number(lost), Number(outcome === "draw"), streak, streak, nextMmr, nextMmr, xp, cx, now, u.id)
+        );
+        if (trackId) writes.push(env.DB.prepare(
+          "UPDATE artist_tracks SET battles_count=battles_count+1, wins_count=wins_count+?, updated_at=? WHERE id=?"
+        ).bind(Number(won), now, trackId));
+      };
+      stagePlayer(uA, winnerSide === "A" ? "win" : winnerSide === "B" ? "loss" : "draw", mmrDeltaA, match.track_a_id);
+      stagePlayer(uB, winnerSide === "B" ? "win" : winnerSide === "A" ? "loss" : "draw", mmrDeltaB, match.track_b_id);
+      writes.push(env.DB.prepare("UPDATE matches SET mmr_delta_a=?, mmr_delta_b=?, updated_at=? WHERE id=?")
+        .bind(mmrDeltaA, mmrDeltaB, now, match.id));
+      await settleMatchEngagement4(env, settlement, writes);
 
-        if (!ledRes.meta.changes || ledRes.meta.changes === 0) return; // Already finalized idempotently
-
+      // Secondary effects are intentionally outside of the financial/statistics batch.
+      const afterPlayer = async (u: NonNullable<typeof uA>, outcome: "win" | "loss" | "draw") => {
         const prevRank = computeRank(u.xp);
-        const nextMmr = Math.max(400, (u.mmr ?? 1000) + delta);
-        const nextPeak = Math.max(u.peak_mmr ?? 1000, nextMmr);
-        const nextStreak = outcome === "win" ? (u.win_streak ?? 0) + 1 : 0;
-        const nextBest = Math.max(u.best_streak ?? 0, nextStreak);
-
+        const nextStreak = u.win_streak + 1;
         if (outcome === "win") {
-          await env.DB.prepare(
-            `UPDATE users SET wins = wins + 1, win_streak = ?, best_streak = ?, mmr = ?, peak_mmr = ?, updated_at = ? WHERE id = ?`
-          )
-            .bind(nextStreak, nextBest, nextMmr, nextPeak, now, u.id)
-            .run();
-          await awardXpAndCoins(env, u.id, 130 + Math.min(60, nextStreak * 15), 85 + Math.min(50, nextStreak * 10), "Победа в баттле CXRNER ARENA", `bwin:${match.id}:${u.id}`);
           await grantAchievement(env, u.id, "ach_first_win", false);
           if (nextStreak >= 3) await grantAchievement(env, u.id, "ach_streak_3");
           if (nextStreak >= 5) await grantAchievement(env, u.id, "ach_streak_5");
@@ -561,34 +574,11 @@ export async function finalizeMatchProgression(
           if (match.game_mode === "king_of_arena") {
             await grantAchievement(env, u.id, "ach_king_crown");
           }
-        } else if (outcome === "draw") {
-          await env.DB.prepare(
-            `UPDATE users SET draws = draws + 1, mmr = ?, peak_mmr = ?, updated_at = ? WHERE id = ?`
-          )
-            .bind(nextMmr, nextPeak, now, u.id)
-            .run();
-          await awardXpAndCoins(env, u.id, 60, 40, "Ничья в баттле CXRNER ARENA", `bdraw:${match.id}:${u.id}`);
-        } else {
-          await env.DB.prepare(
-            `UPDATE users SET losses = losses + 1, win_streak = 0, mmr = ?, peak_mmr = ?, updated_at = ? WHERE id = ?`
-          )
-            .bind(nextMmr, nextPeak, now, u.id)
-            .run();
-          await awardXpAndCoins(env, u.id, 40, 20, "Участие в баттле CXRNER ARENA", `bloss:${match.id}:${u.id}`);
         }
-
         await grantAchievement(env, u.id, "ach_first_battle", false);
         await recordQuestProgress(env, u.id, "play_battle", 1);
         if (match.game_mode === "king_of_arena") {
           await recordQuestProgress(env, u.id, "challenge_king", 1);
-        }
-
-        if (trackId) {
-          await env.DB.prepare(
-            `UPDATE artist_tracks SET battles_count = battles_count + 1, wins_count = wins_count + ?, updated_at = ? WHERE id = ?`
-          )
-            .bind(outcome === "win" ? 1 : 0, now, trackId)
-            .run();
         }
 
         const fresh = await env.DB.prepare("SELECT xp FROM users WHERE id = ?").bind(u.id).first<{ xp: number }>();
@@ -621,26 +611,8 @@ export async function finalizeMatchProgression(
         }
       };
 
-      await applyPlayer(uA, winnerSide === "A" ? "win" : winnerSide === "B" ? "loss" : "draw", mmrDeltaA, match.track_a_id);
-      await applyPlayer(uB, winnerSide === "B" ? "win" : winnerSide === "A" ? "loss" : "draw", mmrDeltaB, match.track_b_id);
-
-      await env.DB.prepare("UPDATE matches SET mmr_delta_a = ?, mmr_delta_b = ?, updated_at = ? WHERE id = ?")
-        .bind(mmrDeltaA, mmrDeltaB, now, match.id)
-        .run();
-
-      try {
-        await settleMatchEngagement4(env, {
-          matchId: match.id,
-          gameMode: match.game_mode,
-          userAId: userAId ?? null,
-          userBId: userBId ?? null,
-          winnerSide: mappedWinner,
-          totalVotes,
-          isSandbox: false,
-        });
-      } catch (err) {
-        console.error(JSON.stringify({ event: "settle_engagement4_error", matchId: match.id, error: err instanceof Error ? err.message : String(err) }));
-      }
+      await afterPlayer(uA, winnerSide === "A" ? "win" : winnerSide === "B" ? "loss" : "draw");
+      await afterPlayer(uB, winnerSide === "B" ? "win" : winnerSide === "A" ? "loss" : "draw");
     }
   }
 

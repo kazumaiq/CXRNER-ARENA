@@ -1,8 +1,7 @@
 import { GENESIS_BOUNDS_UTC } from "../shared/engagement";
 import { newId } from "./crypto";
-import { getEngagementSettings } from "./engagement";
-import { awardSeasonPoints } from "./rewards";
-import { evaluateSettlementEligibility } from "./rules";
+import type { EngagementSettings } from "../shared/engagement";
+import type { SettlementEligibility } from "./rules";
 import { nowUtcIso } from "./time";
 
 export interface SettlementSnapshot4 {
@@ -24,13 +23,14 @@ export async function isRepeatOfficialPairIn24h(
   userBId: string,
   cooldownHours = 24
 ): Promise<boolean> {
+  if (cooldownHours <= 0) return false;
   const sinceIso = new Date(Date.now() - Math.max(1, cooldownHours) * 3600_000).toISOString();
   const row = await env.DB.prepare(
-    `SELECT COUNT(*) AS c FROM matches
-     WHERE id != ?
-       AND status IN ('closed', 'revealed')
-       AND COALESCE(is_sandbox, 0) = 0
-       AND updated_at >= ?
+    `SELECT COUNT(*) AS c FROM matches m
+     JOIN engagement_match_ledger l ON l.match_id=m.id
+     WHERE m.id != ? AND l.is_official=1 AND l.zero_turnout=0 AND l.repeat_24h=0
+       AND m.status='revealed' AND m.is_sandbox=0
+       AND l.settled_at >= ?
        AND ((user_a_id = ? AND user_b_id = ?) OR (user_a_id = ? AND user_b_id = ?))`
   )
     .bind(matchId, sinceIso, userAId, userBId, userBId, userAId)
@@ -38,146 +38,62 @@ export async function isRepeatOfficialPairIn24h(
   return Number(row?.c ?? 0) > 0;
 }
 
-/**
- * Resolves forecasts (no-stake listener predictions) and records official 4.0 match ledger + SP awards.
- * Safe and idempotent via UNIQUE dedup keys.
- */
+/** Commit both players, season points, forecast results and the audit snapshot together. */
 export async function settleMatchEngagement4(
   env: Env,
   input: {
     matchId: string;
-    gameMode: string;
     userAId: string | null;
     userBId: string | null;
-    winnerSide: "a" | "b" | "draw" | null;
-    totalVotes: number;
-    isSandbox: boolean;
-    actorUserId?: string;
-  }
-): Promise<{
-  settled: boolean;
-  zeroTurnout: boolean;
-  repeat24h: boolean;
-  spAwarded: number;
-  forecastsResolved: number;
-}> {
-  const settings = await getEngagementSettings(env);
+    winnerSide: "a" | "b" | "draw";
+    settings: EngagementSettings;
+    eligibility: SettlementEligibility;
+  },
+  writes: D1PreparedStatement[]
+): Promise<void> {
+  const { matchId, userAId, userBId, winnerSide, settings, eligibility } = input;
+  const { zeroTurnout, repeat24h } = eligibility;
   const now = nowUtcIso();
-  const existing = await env.DB.prepare(
-    "SELECT match_id FROM engagement_match_ledger WHERE match_id = ?"
-  )
-    .bind(input.matchId)
-    .first<{ match_id: string }>();
-  if (existing) {
-    return { settled: false, zeroTurnout: false, repeat24h: false, spAwarded: 0, forecastsResolved: 0 };
-  }
-
-  let repeat24h = false;
-  if (input.userAId && input.userBId && !input.isSandbox) {
-    repeat24h = await isRepeatOfficialPairIn24h(env, input.matchId, input.userAId, input.userBId, settings.rankedCooldownHours);
-  }
-
-  const eligibility = evaluateSettlementEligibility({
-    gameMode: input.gameMode,
-    totalVotes: input.totalVotes,
-    repeatOfficialPairIn24h: repeat24h,
-    isSandbox: input.isSandbox,
-    settings,
-  });
-
+  const seasonId = GENESIS_BOUNDS_UTC.id;
   let spDeltaA = 0;
   let spDeltaB = 0;
-  let spAwarded = 0;
-  if (eligibility.awardSp && input.userAId && input.userBId) {
-    const aWon = input.winnerSide === "a";
-    const bWon = input.winnerSide === "b";
-    spDeltaA = aWon ? settings.spWin : settings.spParticipate;
-    spDeltaB = bWon ? settings.spWin : settings.spParticipate;
-
-    const [resA, resB] = await Promise.all([
-      awardSeasonPoints(env, {
-        userId: input.userAId,
-        seasonId: GENESIS_BOUNDS_UTC.id,
-        delta: spDeltaA,
-        reason: aWon ? "match_win" : "match_participate",
-        refType: "match",
-        refId: input.matchId,
-        dedupKey: `sp:match:${input.matchId}:${input.userAId}`,
-      }),
-      awardSeasonPoints(env, {
-        userId: input.userBId,
-        seasonId: GENESIS_BOUNDS_UTC.id,
-        delta: spDeltaB,
-        reason: bWon ? "match_win" : "match_participate",
-        refType: "match",
-        refId: input.matchId,
-        dedupKey: `sp:match:${input.matchId}:${input.userBId}`,
-      }),
-    ]);
-    spAwarded = (resA.applied ? spDeltaA : 0) + (resB.applied ? spDeltaB : 0);
+  if (eligibility.awardSp && settings.genesisStatus === "published" && userAId && userBId) {
+    const active = await env.DB.prepare(
+      `SELECT id FROM seasons WHERE id=? AND status='active'
+       AND julianday(starts_at)<=julianday(?) AND julianday(?)<julianday(ends_at)`
+    ).bind(seasonId, now, now).first();
+    if (active) {
+      spDeltaA = winnerSide === "a" ? settings.spWin : settings.spParticipate;
+      spDeltaB = winnerSide === "b" ? settings.spWin : settings.spParticipate;
+      for (const [id, delta, won] of [[userAId, spDeltaA, winnerSide === "a"], [userBId, spDeltaB, winnerSide === "b"]] as const) {
+        if (!delta) continue;
+        writes.push(env.DB.prepare(
+          `INSERT INTO engagement_sp_ledger (id,user_id,season_id,delta,reason,ref_type,ref_id,dedup_key,created_at)
+           VALUES (?,?,?,?,?,'match',?,?,?)`
+        ).bind(newId("sp"), id, seasonId, delta, won ? "match_win" : "match_participate", matchId, `sp:match:${matchId}:${id}`, now));
+      }
+    }
   }
-
-  // Resolve forecasts when winner is clear (draw leaves null/neutral)
-  let forecastsResolved = 0;
-  if (input.winnerSide === "a" || input.winnerSide === "b") {
-    const fc = await env.DB.prepare(
-      `UPDATE engagement_forecasts
-       SET is_correct = CASE WHEN predicted_side = ? THEN 1 ELSE 0 END,
-           resolved_at = ?
-       WHERE match_id = ? AND is_correct IS NULL`
-    )
-      .bind(input.winnerSide, now, input.matchId)
-      .run();
-    forecastsResolved = Number(fc.meta?.changes ?? 0);
-  }
-
-  const snapshot: SettlementSnapshot4 = {
-    matchId: input.matchId,
-    userAId: input.userAId,
-    userBId: input.userBId,
-    winnerSide: input.winnerSide,
-    spDeltaA: spAwarded > 0 ? spDeltaA : 0,
-    spDeltaB: spAwarded > 0 ? spDeltaB : 0,
-    zeroTurnout: eligibility.zeroTurnout,
-    repeat24h: eligibility.repeat24h,
-    settledAt: now,
-  };
-
-  await env.DB.batch([
+  if (winnerSide !== "draw") writes.push(env.DB.prepare(
+    `UPDATE engagement_forecasts SET is_correct=CASE WHEN predicted_side=? THEN 1 ELSE 0 END, resolved_at=?
+     WHERE match_id=? AND is_correct IS NULL`
+  ).bind(winnerSide, now, matchId));
+  const snapshot: SettlementSnapshot4 = { matchId, userAId, userBId, winnerSide, spDeltaA, spDeltaB, zeroTurnout, repeat24h, settledAt: now };
+  // A CEO mark can predate the result. Preserve it while closing the ledger.
+  writes.push(
     env.DB.prepare(
-      `INSERT OR IGNORE INTO engagement_match_ledger (
-         match_id, is_official, is_ceo_slayer, zero_turnout, repeat_24h, sp_awarded, settled_at, notes, created_at
-       ) VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?)`
-    ).bind(
-      input.matchId,
-      eligibility.countStats ? 1 : 0,
-      eligibility.zeroTurnout ? 1 : 0,
-      eligibility.repeat24h ? 1 : 0,
-      spAwarded,
-      now,
-      eligibility.reason,
-      now
-    ),
+      `INSERT INTO engagement_match_ledger (match_id,is_official,zero_turnout,repeat_24h,sp_awarded,settled_at,notes,created_at)
+       VALUES (?,?,?,?,?,?,?,?)
+       ON CONFLICT(match_id) DO UPDATE SET is_official=excluded.is_official, zero_turnout=excluded.zero_turnout,
+         repeat_24h=excluded.repeat_24h, sp_awarded=excluded.sp_awarded, settled_at=excluded.settled_at, notes=excluded.notes
+       WHERE engagement_match_ledger.settled_at IS NULL`
+    ).bind(matchId, Number(eligibility.countStats), Number(zeroTurnout), Number(repeat24h), spDeltaA+spDeltaB, now, eligibility.reason, now),
     env.DB.prepare(
-      `INSERT INTO engagement_result_revisions (id, match_id, action, actor_user_id, reason, snapshot_json, created_at)
-       VALUES (?, ?, 'settle', ?, ?, ?, ?)`
-    ).bind(
-      newId("rev"),
-      input.matchId,
-      input.actorUserId || "system",
-      eligibility.reason || "auto_settlement",
-      JSON.stringify(snapshot),
-      now
-    ),
-  ]);
-
-  return {
-    settled: true,
-    zeroTurnout: eligibility.zeroTurnout,
-    repeat24h: eligibility.repeat24h,
-    spAwarded,
-    forecastsResolved,
-  };
+      `INSERT INTO engagement_result_revisions (id,match_id,action,actor_user_id,reason,snapshot_json,created_at)
+       VALUES (?,?,'settle','system',?,?,?)`
+    ).bind(`settle:${matchId}`, matchId, eligibility.reason || "auto_settlement", JSON.stringify(snapshot), now)
+  );
+  await env.DB.batch(writes);
 }
 
 /**
