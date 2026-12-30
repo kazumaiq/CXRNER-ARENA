@@ -152,7 +152,7 @@ export function Season4({ compact = false }: { compact?: boolean }) {
                     <div style={{ width: 26, fontWeight: 900, fontSize: 14, textAlign: "center" }}>
                       {entry.rankPos}
                     </div>
-                    <SafeAvatar src={entry.avatarUrl} name={entry.displayName} size={36} />
+                    <SafeAvatar src={entry.avatarUrl} alt={entry.displayName} size={36} />
                     <div style={{ minWidth: 0 }}>
                       <div style={{ fontWeight: 800, fontSize: 13.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                         {entry.displayName}
