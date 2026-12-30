@@ -162,7 +162,7 @@ CREATE TABLE IF NOT EXISTS engagement_flags_audit (
 CREATE INDEX IF NOT EXISTS idx_eng_flags_audit_time ON engagement_flags_audit(created_at DESC);
 
 -- Safe default settings for 4.0 (features that require owner sign-off stay OFF)
-INSERT OR IGNORE INTO game_settings (key, value, updated_at) VALUES
+INSERT OR IGNORE INTO game_settings (key, value_json, updated_at) VALUES
   ('eng_seasons_enabled', '0', '2026-12-30T00:00:00.000Z'),
   ('eng_arena_night_enabled', '0', '2026-12-30T00:00:00.000Z'),
   ('eng_forecasts_enabled', '0', '2026-12-30T00:00:00.000Z'),
@@ -177,31 +177,34 @@ INSERT OR IGNORE INTO game_settings (key, value, updated_at) VALUES
   ('eng_mmr_expand_sec', '15', '2026-12-30T00:00:00.000Z'),
   ('eng_genre_relax_sec', '30', '2026-12-30T00:00:00.000Z'),
   ('eng_open_match_sec', '60', '2026-12-30T00:00:00.000Z'),
-  ('eng_genesis_status', 'draft', '2026-12-30T00:00:00.000Z'),
-  ('eng_genesis_color', '#B7FF2A', '2026-12-30T00:00:00.000Z'),
+  ('eng_genesis_status', '"draft"', '2026-12-30T00:00:00.000Z'),
+  ('eng_genesis_color', '"#B7FF2A"', '2026-12-30T00:00:00.000Z'),
   ('eng_genesis_prizes_json', '[{"place":1,"label":"Персональная обложка и продвижение"},{"place":2,"label":"Промопост от CXRNER MUSIC"},{"place":3,"label":"Цифровой титул"},{"place":10,"label":"TOP 10 в истории сезона"}]', '2026-12-30T00:00:00.000Z');
 
--- GENESIS draft season (inactive until explicitly published by owner)
-INSERT OR IGNORE INTO seasons (id, slug, title, subtitle, starts_at, ends_at, is_active, created_at)
+-- GENESIS draft season (status='upcoming', inactive until explicitly published by owner)
+INSERT OR IGNORE INTO seasons (id, slug, number, title, subtitle, status, starts_at, ends_at, rewards_json, created_at, updated_at)
 VALUES (
   'season_genesis',
   'genesis-2027',
+  2,
   'GENESIS',
   'Сезон 1–14 января 2027 (черновик)',
+  'upcoming',
   '2026-12-31T18:00:00.000Z',
   '2027-01-14T18:00:00.000Z',
-  0,
+  '{"prizes":[{"place":1,"label":"Персональная обложка и продвижение"},{"place":2,"label":"Промопост от CXRNER MUSIC"},{"place":3,"label":"Цифровой титул"},{"place":10,"label":"TOP 10 в истории сезона"}]}',
+  '2026-12-30T00:00:00.000Z',
   '2026-12-30T00:00:00.000Z'
 );
 
 -- Extra quests & achievements for 4.0 (idempotent)
-INSERT OR IGNORE INTO quests (id, code, title, description, period, metric, target, reward_xp, reward_coins, is_active) VALUES
-  ('q4_first_drop', 'first_drop', 'FIRST DROP', 'Загрузи свою первую демку и выйди в поиск', 'weekly', 'join_queue', 1, 80, 40, 1),
-  ('q4_listen_3', 'listen_3', 'Внимательный слушатель', 'Прослушай и проголосуй в 3 дуэлях', 'daily', 'cast_vote', 3, 45, 25, 1),
-  ('q4_follow_2', 'follow_2', 'Новые имена', 'Подпишись на 2 артистов в сообществе', 'weekly', 'follow_artist', 2, 50, 30, 1);
+INSERT OR IGNORE INTO quests (id, scope, code, title, description, action_type, target_count, reward_xp, reward_coins, active, sort_order) VALUES
+  ('q4_first_drop', 'weekly', 'first_drop', 'FIRST DROP', 'Загрузи свою первую демку и выйди в поиск', 'join_queue', 1, 80, 40, 1, 40),
+  ('q4_listen_3', 'daily', 'listen_3', 'Внимательный слушатель', 'Прослушай и проголосуй в 3 дуэлях', 'cast_vote', 3, 45, 25, 1, 41),
+  ('q4_follow_2', 'weekly', 'follow_2', 'Новые имена', 'Подпишись на 2 артистов в сообществе', 'follow_artist', 2, 50, 30, 1, 42);
 
-INSERT OR IGNORE INTO achievements (id, code, title, description, icon, rarity, reward_xp, reward_coins) VALUES
-  ('ach4_first_drop', 'first_drop', 'FIRST DROP', 'Вышел на первую дуэль CXRNER ARENA', 'disc', 'common', 60, 30),
-  ('ach4_ceo_slayer', 'ceo_slayer', 'CEO SLAYER', 'Одержал победу в официально отмеченной открытой дуэли', 'crown', 'legendary', 250, 150),
-  ('ach4_oracle', 'oracle', 'Точный прогноз', 'Сделал 3 верных прогноза подряд', 'bolt', 'epic', 150, 90),
-  ('ach4_scout', 'scout', 'Скаут сцены', 'Проголосовал в 25 дуэлях', 'headphones', 'rare', 120, 60);
+INSERT OR IGNORE INTO achievements (id, title, description, icon_key, xp_reward) VALUES
+  ('ach4_first_drop', 'FIRST DROP', 'Вышел на первую дуэль CXRNER ARENA', 'disc', 60),
+  ('ach4_ceo_slayer', 'CEO SLAYER', 'Одержал победу в официально отмеченной открытой дуэли', 'crown', 250),
+  ('ach4_oracle', 'Точный прогноз', 'Сделал 3 верных прогноза подряд', 'bolt', 150),
+  ('ach4_scout', 'Скаут сцены', 'Проголосовал в 25 дуэлях', 'headphones', 120);

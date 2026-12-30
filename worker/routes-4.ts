@@ -263,10 +263,10 @@ export function registerV4Routes(app: Hono<any>): void {
     if (!parsed.success) return c.json({ error: "invalid_payload" }, 400);
     const id = newId("q4");
     await c.env.DB.prepare(
-      `INSERT INTO quests (id, code, title, description, period, metric, target, reward_xp, reward_coins, is_active)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
+      `INSERT INTO quests (id, scope, code, title, description, action_type, target_count, reward_xp, reward_coins, active, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 90)`
     )
-      .bind(id, id, parsed.data.title, parsed.data.description, parsed.data.period, parsed.data.metric, parsed.data.target, parsed.data.rewardXp, parsed.data.rewardCoins)
+      .bind(id, parsed.data.period, id, parsed.data.title, parsed.data.description, parsed.data.metric, parsed.data.target, parsed.data.rewardXp, parsed.data.rewardCoins)
       .run();
     return c.json({ ok: true, id });
   });

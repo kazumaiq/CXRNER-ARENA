@@ -23,10 +23,10 @@ export interface Season4DTO {
 export async function getGenesisDraftState(env: Env): Promise<Season4DTO> {
   const settings = await getEngagementSettings(env);
   const row = await env.DB.prepare(
-    "SELECT id, title, subtitle, starts_at, ends_at, is_active FROM seasons WHERE id = ?"
+    "SELECT id, title, subtitle, status, starts_at, ends_at FROM seasons WHERE id = ?"
   )
     .bind(GENESIS_BOUNDS_UTC.id)
-    .first<{ id: string; title: string; subtitle: string; starts_at: string; ends_at: string; is_active: number }>();
+    .first<{ id: string; title: string; subtitle: string; status: string; starts_at: string; ends_at: string }>();
 
   return {
     id: row?.id || GENESIS_BOUNDS_UTC.id,
@@ -35,7 +35,7 @@ export async function getGenesisDraftState(env: Env): Promise<Season4DTO> {
     status: settings.genesisStatus,
     startsAt: row?.starts_at || GENESIS_BOUNDS_UTC.startsAt,
     endsAt: row?.ends_at || GENESIS_BOUNDS_UTC.endsAt,
-    isActive: Boolean(row?.is_active) && settings.seasonsEnabled,
+    isActive: row?.status === "active" && settings.seasonsEnabled,
     color: settings.genesisColor,
     prizes: settings.genesisPrizes,
     seasonsEnabled: settings.seasonsEnabled,
@@ -57,10 +57,10 @@ export async function publishGenesisSeason(
 
   const now = nowUtcIso();
   await env.DB.batch([
-    env.DB.prepare("UPDATE seasons SET is_active = 0 WHERE id != ?").bind(GENESIS_BOUNDS_UTC.id),
-    env.DB.prepare("UPDATE seasons SET is_active = 1, subtitle = 'Сезон 1–14 января 2027' WHERE id = ?").bind(GENESIS_BOUNDS_UTC.id),
+    env.DB.prepare("UPDATE seasons SET status = 'ended', updated_at = ? WHERE id != ? AND status = 'active'").bind(now, GENESIS_BOUNDS_UTC.id),
+    env.DB.prepare("UPDATE seasons SET status = 'active', subtitle = 'Сезон 1–14 января 2027', updated_at = ? WHERE id = ?").bind(now, GENESIS_BOUNDS_UTC.id),
     env.DB.prepare(
-      "INSERT INTO game_settings (key, value, updated_at) VALUES ('eng_genesis_status', 'published', ?) ON CONFLICT(key) DO UPDATE SET value = 'published', updated_at = excluded.updated_at"
+      "INSERT INTO game_settings (key, value_json, updated_at) VALUES ('eng_genesis_status', '\"published\"', ?) ON CONFLICT(key) DO UPDATE SET value_json = '\"published\"', updated_at = excluded.updated_at"
     ).bind(now),
     env.DB.prepare(
       "INSERT INTO engagement_flags_audit (id, actor_user_id, setting_key, old_value, new_value, created_at) VALUES (?, ?, 'eng_genesis_status', ?, 'published', ?)"

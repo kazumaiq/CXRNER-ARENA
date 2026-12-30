@@ -19,9 +19,18 @@ function toNum(val: string | undefined, fallback: number, min: number, max: numb
 export async function getEngagementSettings(env: Env): Promise<EngagementSettings> {
   try {
     const rows = await env.DB.prepare(
-      "SELECT key, value FROM game_settings WHERE key LIKE 'eng_%'"
-    ).all<{ key: string; value: string }>();
-    const map = new Map(rows.results.map((r) => [r.key, r.value]));
+      "SELECT key, value_json FROM game_settings WHERE key LIKE 'eng_%'"
+    ).all<{ key: string; value_json: string }>();
+    const map = new Map(
+      rows.results.map((r) => {
+        try {
+          const parsed = JSON.parse(r.value_json);
+          return [r.key, typeof parsed === "string" ? parsed : r.value_json] as const;
+        } catch {
+          return [r.key, r.value_json] as const;
+        }
+      })
+    );
 
     let genesisPrizes = DEFAULT_ENGAGEMENT_SETTINGS.genesisPrizes;
     const rawPrizes = map.get("eng_genesis_prizes_json");
@@ -93,13 +102,13 @@ export async function updateEngagementSettings(
   if (patch.mmrExpandSec !== undefined) push("eng_mmr_expand_sec", current.mmrExpandSec, Math.max(5, Math.min(300, Math.round(patch.mmrExpandSec))));
   if (patch.genreRelaxSec !== undefined) push("eng_genre_relax_sec", current.genreRelaxSec, Math.max(10, Math.min(600, Math.round(patch.genreRelaxSec))));
   if (patch.openMatchSec !== undefined) push("eng_open_match_sec", current.openMatchSec, Math.max(15, Math.min(1200, Math.round(patch.openMatchSec))));
-  if (patch.genesisColor !== undefined) push("eng_genesis_color", current.genesisColor, patch.genesisColor.slice(0, 24));
+  if (patch.genesisColor !== undefined) push("eng_genesis_color", current.genesisColor, JSON.stringify(patch.genesisColor.slice(0, 24)));
   if (patch.genesisPrizes !== undefined) push("eng_genesis_prizes_json", JSON.stringify(current.genesisPrizes), JSON.stringify(patch.genesisPrizes));
 
   if (entries.length > 0) {
     const stmts = entries.flatMap(([key, oldVal, newVal]) => [
       env.DB.prepare(
-        "INSERT INTO game_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
+        "INSERT INTO game_settings (key, value_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at"
       ).bind(key, newVal, now),
       env.DB.prepare(
         "INSERT INTO engagement_flags_audit (id, actor_user_id, setting_key, old_value, new_value, created_at) VALUES (?, ?, ?, ?, ?, ?)"
